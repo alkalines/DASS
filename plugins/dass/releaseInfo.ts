@@ -5,4 +5,6 @@
  */
 
 export const DASS_VERSION = "0.1.0-dev";
+export const DASS_COMMIT = "";
+export const DASS_DEV_BRANCH = "";
 export const RELEASE_REPOSITORY = "alkalines/DASS";

@@ -30,26 +30,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function availablePluginUpdate(releases: unknown, current: string): string | undefined {
+export function availablePluginUpdate(releases: unknown, current: string, signed = false): string | undefined {
     if (!Array.isArray(releases) || releases.length > 100) return;
     let newest = current;
     for (const release of releases) {
         if (!isRecord(release) || release.draft !== false || release.prerelease !== false || typeof release.tag_name !== "string") continue;
         const version = release.tag_name.startsWith("v") ? release.tag_name.slice(1) : "";
         if (!isNewerRelease(version, newest) || !Array.isArray(release.assets)) continue;
-        if (release.assets.some((asset: unknown) => isRecord(asset) && asset.name === `dass-equicord-${version}.zip` && asset.state === "uploaded")) newest = version;
+        const names = signed
+            ? [`dass-client-${version}.manifest.json`, `dass-client-${version}.json.gz`]
+            : [`dass-equicord-${version}.zip`];
+        const assets: unknown[] = release.assets;
+        if (names.every(name => assets.some(asset => isRecord(asset) && asset.name === name && asset.state === "uploaded"))) newest = version;
     }
     return newest === current ? undefined : newest;
 }
 
-export async function fetchPluginUpdate(current: string, signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<string | undefined> {
+export async function fetchPluginUpdate(current: string, signal: AbortSignal, fetchImpl: typeof fetch = fetch, signed = false): Promise<string | undefined> {
     if (!stableVersion(current)) return;
     const response = await fetchImpl(`https://api.github.com/repos/${RELEASE_REPOSITORY}/releases?per_page=100`, {
         signal, redirect: "error", credentials: "omit", headers: { Accept: "application/vnd.github+json", "User-Agent": "DASS-update-check" }
     });
     if (!response.ok || !response.body) {
         await response.body?.cancel();
-        return;
+        throw new Error(`GitHub returned HTTP ${response.status}.`);
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -63,7 +67,7 @@ export async function fetchPluginUpdate(current: string, signal: AbortSignal, fe
             if (size > MAX_RELEASE_BYTES) return;
             text += decoder.decode(value, { stream: true });
         }
-        return availablePluginUpdate(JSON.parse(text + decoder.decode()), current);
+        return availablePluginUpdate(JSON.parse(text + decoder.decode()), current, signed);
     } finally {
         await reader.cancel().catch(() => {});
         reader.releaseLock();

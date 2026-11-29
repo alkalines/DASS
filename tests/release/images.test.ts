@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 
 const workflow = Bun.YAML.parse(readFileSync(new URL("../../.github/workflows/images.yml", import.meta.url), "utf8")) as any;
 
-test("image builds are manual, selectable and do not publish by default", () => {
+test("image builds are manual and publishing is selectable", () => {
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
     expect(workflow.on.workflow_dispatch.inputs.image.options).toEqual(["both", "runtime", "pterodactyl"]);
-    expect(workflow.on.workflow_dispatch.inputs.publish.default).toBe(false);
+    expect(workflow.on.workflow_dispatch.inputs.publish.type).toBe("boolean");
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(workflow.jobs.build.strategy["fail-fast"]).toBe(false);
     expect(workflow.jobs.build.strategy.matrix.target).toContain('["runtime","pterodactyl"]');

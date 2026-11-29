@@ -6,7 +6,7 @@ let encryptionAvailable = true;
 let sequence = 0;
 const encryptedPayloads = new Map<string, string>();
 const openedReleaseUrls: string[] = [];
-mock.module("electron", () => ({ app: {}, webContents: {}, shell: { openExternal: async (url: string) => { openedReleaseUrls.push(url); } }, safeStorage: {
+mock.module("electron", () => ({ app: {}, BrowserWindow: {}, dialog: {}, webContents: {}, shell: { openExternal: async (url: string) => { openedReleaseUrls.push(url); } }, safeStorage: {
     isEncryptionAvailable: () => encryptionAvailable,
     getSelectedStorageBackend: () => secureBackend,
     encryptString: (plaintext: string) => {

@@ -8,32 +8,10 @@ import "./nativeCsp";
 
 import { type IpcMainInvokeEvent, safeStorage, shell } from "electron";
 
-import { DASS_VERSION } from "./releaseInfo";
-import { fetchPluginUpdate, pluginReleaseUrl } from "./releaseUpdates";
+import { pluginReleaseUrl } from "./releaseUpdates";
 
 export { prepareDesktopCapture } from "./nativeCapture";
-
-let updateRequest: AbortController | undefined;
-
-export async function getPluginUpdate(_: IpcMainInvokeEvent): Promise<string | undefined> {
-    updateRequest?.abort();
-    const request = new AbortController();
-    updateRequest = request;
-    const timeout = setTimeout(() => request.abort(), 10_000);
-    try {
-        return await fetchPluginUpdate(DASS_VERSION, request.signal);
-    } catch {
-        return undefined;
-    } finally {
-        clearTimeout(timeout);
-        if (updateRequest === request) updateRequest = undefined;
-    }
-}
-
-export function cancelPluginUpdate(_: IpcMainInvokeEvent): void {
-    updateRequest?.abort();
-    updateRequest = undefined;
-}
+export { cancelClientUpdateCheck, checkClientUpdate, clientUpdateStatus, confirmClientBoot, stageClientRollback, stageClientUpdate } from "./nativeUpdates";
 
 export async function openPluginRelease(_: IpcMainInvokeEvent, version: unknown): Promise<void> {
     if (typeof version !== "string" || version.length > 64) return;

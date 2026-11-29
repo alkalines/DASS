@@ -96,11 +96,19 @@ jobs:
       - run: bun scripts/build-plugin.mjs
         env:
           DASS_RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      - name: Sign client update
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          DASS_RELEASE_SIGNING_KEY: ${{ secrets.DASS_RELEASE_SIGNING_KEY }}
+        run: |
+          mkdir -p artifacts
+          node scripts/package-client-update.mjs "$VERSION" "$GITHUB_SHA" build/Equicord/dist artifacts
       - name: Package complete custom Equicord bundle
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           mkdir -p artifacts
+          node scripts/setup-client-updates.mjs build/Equicord/dist build/Equicord/dist/managed
           cp docs/releasing.md build/Equicord/dist/DASS-INSTALL.md
           cp vendor/Equicord/LICENSE build/Equicord/dist/LICENSE-Equicord
           printf 'Corresponding source: https://github.com/%s/tree/%s\nInitialize pinned submodules and use scripts/build-plugin.mjs.\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" > build/Equicord/dist/DASS-SOURCE.txt

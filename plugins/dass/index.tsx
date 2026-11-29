@@ -40,6 +40,7 @@ import { streamQualityLabel, streamTrackQuality } from "./streamPresentation";
 import { startStreamSounds } from "./streamSounds";
 import { StreamSidebarBody } from "./streamUi";
 import { startUpdateNotifications } from "./updateNotifications";
+import { openUpdatePanel, UpdatePanel } from "./updatePanel";
 import { startViewerApprovalPrompts } from "./viewerApproval";
 import { WatchController } from "./watching";
 import { WatchSet } from "./watchSet";
@@ -154,15 +155,47 @@ function AccountConfiguration() {
         backendUrl={settings.store.backendUrl} beforeAction={stopMedia} allowInsecureLocalDevelopment={settings.store.allowInsecureLocalDevelopment} />;
 }
 
+function updatePanelProps() {
+    return {
+        channel: settings.store.updateChannel ?? "auto",
+        changeChannel: (channel: "auto" | "stable" | "dev") => { settings.store.updateChannel = channel; },
+        inCall: () => !!currentCall()
+    };
+}
+
+function UpdateConfiguration() {
+    return <UpdatePanel {...updatePanelProps()} />;
+}
+
+function refreshUpdateNotifications() {
+    stopUpdateNotifications?.();
+    stopUpdateNotifications = pluginActive && settings.store.checkUpdates
+        ? startUpdateNotifications(settings.store.updateChannel ?? "auto", candidate => openUpdatePanel({ ...updatePanelProps(), candidate }))
+        : undefined;
+}
+
 const settings = definePluginSettings({
     checkUpdates: {
         type: OptionType.BOOLEAN,
-        description: "Check this project's public GitHub Releases on startup and offer a manual download. No automatic installation.",
+        description: "Notify me when a DASS update is available on my selected channel.",
         default: true,
-        onChange(enabled: boolean) {
-            stopUpdateNotifications?.();
-            stopUpdateNotifications = pluginActive && enabled ? startUpdateNotifications() : undefined;
-        }
+        onChange: refreshUpdateNotifications
+    },
+    updateChannel: {
+        type: OptionType.SELECT,
+        description: "DASS update channel.",
+        options: [
+            { label: "Automatic", value: "auto", default: true },
+            { label: "Stable", value: "stable" },
+            { label: "Dev", value: "dev" }
+        ] as const,
+        hidden: true,
+        onChange: refreshUpdateNotifications
+    },
+    updates: {
+        type: OptionType.COMPONENT,
+        description: "DASS Updates.",
+        component: UpdateConfiguration
     },
     defaultDass: {
         type: OptionType.BOOLEAN,
@@ -204,7 +237,7 @@ function startRuntime() {
     if (pluginActive) return;
     pluginActive = true;
     selectedVoiceChannelId = currentCall() ?? undefined;
-    if (settings.store.checkUpdates) stopUpdateNotifications = startUpdateNotifications();
+    refreshUpdateNotifications();
     const buildWarning = getDiscordBuildWarning(Number(window.GLOBAL_ENV.BUILD_NUMBER));
     if (buildWarning && !buildWarningShown) {
         buildWarningShown = true;

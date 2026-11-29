@@ -26,6 +26,14 @@ function digest(contents) {
     return createHash("sha256").update(contents).digest("hex");
 }
 
+function trackDevBranch() {
+    if (process.env.DASS_RELEASE_VERSION) return "";
+    const origin = spawnSync("git", ["config", "--local", "--get", "remote.origin.url"], { cwd: rootDirectory, encoding: "utf8" }).stdout?.trim() ?? "";
+    const branch = run("git", ["branch", "--show-current"], rootDirectory, true);
+    return /^(?:https:\/\/github\.com\/|git@github\.com:)alkalines\/DASS(?:\.git)?$/i.test(origin)
+        && (branch === "main" || (!branch && process.env.DASS_DEV_UPDATE === "main")) ? "main" : "";
+}
+
 try {
     if (Number(run("node", ["--version"], rootDirectory, true).slice(1).split(".")[0]) < 22) {
         throw new Error("Equicord requires Node >=22 for its build script.");
@@ -48,8 +56,21 @@ try {
         run("git", ["switch", "--detach", EQUICORD_REVISION]);
     }
     const changedFiles = run("git", ["diff", "--name-only", "HEAD"], checkoutDirectory, true);
-    if (changedFiles.split("\n").some(path => path && path !== "package.json")) {
+    if (changedFiles.split("\n").some(path => path && path !== "package.json" && path !== "src/Vencord.ts")) {
         throw new Error("build/Equicord contains unrelated tracked changes; refusing to build or overwrite them.");
+    }
+    const rendererPath = join(checkoutDirectory, "src/Vencord.ts");
+    const originalRenderer = run("git", ["show", "HEAD:src/Vencord.ts"], checkoutDirectory, true) + "\n";
+    const startupAnchor = "    startAllPlugins(StartAt.WebpackReady);";
+    if (originalRenderer.split(startupAnchor).length !== 2) throw new Error("Equicord startup hook has changed.");
+    const adaptedRenderer = originalRenderer.replace(startupAnchor, `${startupAnchor}
+    if (!IS_WEB) {
+        const update = VencordNative.pluginHelpers.DASS as { confirmClientBoot?: () => Promise<void>; } | undefined;
+        void update?.confirmClientBoot?.().catch(() => {});
+    }`);
+    const currentRenderer = readFileSync(rendererPath, "utf8").replaceAll("\r\n", "\n");
+    if (currentRenderer !== originalRenderer && currentRenderer !== adaptedRenderer) {
+        throw new Error("Equicord src/Vencord.ts has user changes; refusing to overwrite it.");
     }
 
     const upstreamManifest = spawnSync("git", ["show", `${EQUICORD_REVISION}:package.json`], {
@@ -81,10 +102,14 @@ try {
         .replaceAll('"../../clients/spike/diagnostics"', '"./diagnostics"')
         .replaceAll('"../../clients/spike/e2ee"', '"./e2ee"')
         .replaceAll('"../../crates/protocol/generated/signaling"', '"./protocolSignaling"')]));
+    let releaseInfo = sources.get("releaseInfo.ts")
+        .replace('DASS_COMMIT = ""', `DASS_COMMIT = ${JSON.stringify(run("git", ["rev-parse", "HEAD"], rootDirectory, true))}`)
+        .replace('DASS_DEV_BRANCH = ""', `DASS_DEV_BRANCH = ${JSON.stringify(trackDevBranch())}`);
     if (process.env.DASS_RELEASE_VERSION) {
         parseVersion(process.env.DASS_RELEASE_VERSION);
-        sources.set("releaseInfo.ts", sources.get("releaseInfo.ts").replace('"0.1.0-dev"', JSON.stringify(process.env.DASS_RELEASE_VERSION)));
+        releaseInfo = releaseInfo.replace('"0.1.0-dev"', JSON.stringify(process.env.DASS_RELEASE_VERSION));
     }
+    sources.set("releaseInfo.ts", releaseInfo);
     const clientSources = [
         ["diagnostics.ts", "clients/spike/diagnostics.ts", [
             ['"../../crates/protocol/generated/signaling"', '"./protocolSignaling"'],
@@ -124,6 +149,7 @@ try {
     }
 
     writeFileSync(manifestPath, adaptedManifest);
+    writeFileSync(rendererPath, adaptedRenderer);
     writeFileSync(lockPath, lockContents);
     mkdirSync(stagedDirectory, { recursive: true });
     // Delete only adapter-owned copies whose hashes matched the prior staging record.
@@ -139,7 +165,7 @@ try {
     // Upstream oxlint skips gitignored src/userplugins during directory walks; explicit paths are linted.
     run("bun", ["run", "lint", ...sourceFiles.filter(name => /\.tsx?$/.test(name)).map(name => `src/userplugins/dass/${name}`)]);
     run("bun", ["run", "testTsc", "--project", join(rootDirectory, "tooling/equicord/tsconfig.json")]);
-    run("bun", ["run", "build", "--disable-updater"]);
+    run("bun", ["run", "build", "--disable-updater", "--standalone"]);
 
     const distDirectory = join(checkoutDirectory, "dist");
     for (const [target, entryPoint] of [["desktop", "patcher.js"], ["equibop", "main.js"]]) {
@@ -151,6 +177,9 @@ try {
         const renderer = readFileSync(join(distDirectory, target, "renderer.js"), "utf8");
         if (!renderer.includes("Discord Alternative ScreenShare: experimental authenticated directory and viewer.")) {
             throw new Error(`Built ${target} renderer does not contain the DASS plugin.`);
+        }
+        if (!renderer.includes("confirmClientBoot") || !nativeBundle.includes("confirmClientBoot")) {
+            throw new Error(`Built ${target} bundle does not contain the DASS update startup check.`);
         }
     }
     console.log(`\nDASS desktop and Equibop bundles built in:\n${distDirectory}\nFor standard Discord desktop installation, see docs/plugin.md.\nFor Equibop, select this directory in Developer Options.\nFully quit and restart your client after installation, then enable DASS in Equicord Plugins.`);

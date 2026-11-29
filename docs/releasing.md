@@ -1,8 +1,8 @@
 # Releases and update notices
 
 Discord Alternative ScreenShare (DASS) releases are ordinary builds of manually
-selected source revisions. There are no AI jobs, scheduled merges, scheduled
-builds, automatic dependency updates, deployments or client auto-installation.
+selected source revisions. There are no scheduled merges, scheduled builds,
+automatic dependency updates, deployments or unattended client updates.
 The workflow is `.github/workflows/release.yml` in this same repository.
 
 For image-only builds without a release, use the separate manual
@@ -30,8 +30,7 @@ The workflow rejects missing, empty or duplicate version entries before builds.
 the experimental warning, full DASS/upstream revisions, immutable backend image
 digests and (for full releases) the ZIP SHA-256 from `SHA256SUMS`. Backend-only
 notes explicitly warn that source-level client changes are not included as assets.
-The title also says experimental; the existing stable distribution channel and
-manual-update eligibility are unchanged. No existing GitHub Release is rewritten.
+The title also says experimental. No existing GitHub Release is rewritten.
 
 Record user-reported acceptance separately from automated checks, including date,
 tested scope and available revisions. E2EE/public-hosting functional success does
@@ -63,7 +62,8 @@ The workflow:
 
 1. Validates the version and rejects existing tags or older/equal release versions.
 2. For full releases, runs Bun plugin/release/admin tests, the pinned custom
-   Equicord build, plugin lint and full host typecheck.
+   Equicord build, plugin lint and full host typecheck. Signs the client update
+   assets and prepares the managed install in the ZIP.
 3. Builds the existing Dockerfile, including Docker-only Rust formatting,
    warnings-denied Clippy, locked workspace tests and locked release compilation.
 4. Pushes `ghcr.io/alkalines/dass:VERSION` and
@@ -88,9 +88,19 @@ pulls are intended; public source alone does not guarantee public package access
 Protect release tags against modification/deletion, review workflow changes and
 third-party action updates, and retain the corresponding GPL source and notices.
 
+Full releases require the `DASS_RELEASE_SIGNING_KEY` Actions secret: an Ed25519
+private key in PEM format. Generate it once on a trusted machine
+(`openssl genpkey -algorithm ED25519`), store it securely, and use the same key
+for future full releases. The release ZIP carries the corresponding public key;
+existing managed installs keep their original trusted key. Changing keys
+requires distributing the new public key through a separately trusted install.
+Backend-only runs do not use the signing key.
+
 Release assets include:
 
 - Full releases: `dass-equicord-VERSION.zip` and `SHA256SUMS`.
+- Full releases: `dass-client-VERSION.manifest.json` and
+  `dass-client-VERSION.json.gz` for signed in-client Stable updates.
 - Every release: `backend-image.json`, containing the image name, immutable digest,
   source commit, version and platform.
 - Every release: `pterodactyl-image.json`, containing the Pterodactyl image's name,
@@ -105,30 +115,39 @@ The ZIP includes the Equicord GPL license and a corresponding-source pointer to
 the exact release commit; initialize its pinned submodules to reproduce the build.
 The ZIP is the **complete custom Equicord `dist`**, containing desktop and Equibop
 targets. It is not a loose plugin or a patched Equibop executable. It does not
-include a turnkey Discord installer. Checksums detect corruption; they are not
-an independent signature or a verified automatic-update mechanism. The updater
-only opens the project's fixed HTTPS release page and never executes downloads.
+include a Discord installer. `dist/managed` is preconfigured for in-client
+updates, including the release verification key. The separate ZIP checksum is
+for manual downloads; the updater verifies the signed manifest and bundle digest.
 
 ## Installing a downloaded client bundle
 
-Extract the ZIP to a stable directory you control. Preserve the complete folder
-structure. Fully quit the client before replacing an installed bundle.
+Extract the ZIP to a persistent directory you control. Use `dist/managed`
+for in-client updates. For older ZIPs without that directory, see the
+[manual installation steps](plugin.md).
 
-- **Equibop:** select the extracted `dist` directory as the custom Equicord
-  location, not `dist/equibop`; restart and enable DASS. Current source includes
-  a plugin-owned stock Equibop capture adapter, described in
-  [capture-bridge.md](capture-bridge.md). No modified Equibop application is needed.
-  Older bundles may still require the former host bridge. Real-client acceptance
-  of the plugin-only adapter remains pending.
-- **Discord Desktop:** install/inject the custom desktop build through Equicord's
-  installer mechanism. The pinned source wrapper passes `EQUICORD_DIRECTORY`
-  pointing to `dist/desktop`, `EQUICORD_USER_DATA_DIR` pointing to the build root,
-  and `EQUICORD_DEV_INSTALL=1` to Equilotl's `--install` operation. See
-  [plugin.md](plugin.md) for the existing source-install procedure. A portable
-  prebuilt installation wrapper still needs platform testing; do not copy files
-   blindly into Discord's application directory. Current source includes a native
-   Discord Desktop screen picker; validate capture/consent/cleanup on the exact
-   client build rather than treating packaging as runtime acceptance.
+- **Equibop:** select `dist/managed` as the custom Equicord location (the host
+  appends `equibop`), fully restart and enable DASS.
+- **Discord Desktop:** fully quit Discord before the one-time managed injection.
+  Run the reviewed [Equilotl CLI](https://github.com/Equicord/Equilotl/releases)
+  with `--install`, `EQUICORD_DEV_INSTALL=1`, and `EQUICORD_DIRECTORY` set to the
+  absolute path to `dist/managed/desktop`. Preserve the `EQUICORD_USER_DATA_DIR`
+  used by your existing installation if it was customized. Subsequent DASS
+  updates keep the same injected path. Discord's own host updates can still
+  require a repair install if the host removes the injection.
+
+For a local source build, from the repository root:
+
+```sh
+bun scripts/build-plugin.mjs
+node scripts/setup-client-updates.mjs build/Equicord/dist /absolute/path/to/dass-managed
+```
+
+On Windows, use a new absolute directory such as `C:\Users\you\DASS-managed`.
+Select that directory in Equibop or use its `desktop` subdirectory for the
+Discord Desktop injection above. Use separate managed directories for two
+Discord installations that run at the same time. To enable signed Stable
+updates in a source install, pass `DASS-release-key.pem` from a trusted
+full-release ZIP as the third setup argument.
 
 Both viewers and broadcasters need compatible DASS clients. Neither successful
 packaging nor a version match establishes GUI/media compatibility. Ordinary
@@ -139,8 +158,8 @@ revisions are incorporated deliberately; this workflow does not update their pin
 
 Release versions are embedded at build time. Workflow builds set
 `DASS_RELEASE_VERSION` for the plugin build and as a Docker build argument for the
-backend. Ordinary unversioned local builds identify as `0.1.0-dev` and do not
-perform stable update checks; protocol versions are unchanged. For a manually
+backend. Ordinary unversioned local builds identify as `0.1.0-dev` and embed
+their source commit. For a manually
 versioned local build, from the repository root:
 
 ```sh
@@ -148,11 +167,21 @@ DASS_RELEASE_VERSION=0.1.0 bun scripts/build-plugin.mjs
 docker build --build-arg DASS_RELEASE_VERSION=0.1.0 --target runtime -t dass-backend:0.1.0 .
 ```
 
-- **Plugin:** checks once when its runtime starts, if **Check updates** is enabled.
-  A newer full release with an uploaded matching ZIP displays **DASS update
-  available** with a clickable manual download link. It does not repeat the same
-  version's notice within one loaded client session. Disabling/logging out stops
-  pending checks. Equicord's upstream updater remains disabled in custom builds.
+- **Plugin:** **DASS Updates** in plugin settings offers **Check now** and a channel
+  selector. With notifications enabled, DASS checks on startup and every six
+  hours, retrying failed checks after 15 minutes. Each new build gets one notice
+  per loaded client. Equicord's upstream updater remains disabled.
+  - **Stable** offers signed releases to managed installs with a trusted key.
+    Other installs can open the manual release page.
+  - **Dev** tracks the official `main` branch. A build made from that branch in
+    an official checkout defaults to Dev; an explicit channel choice wins.
+    **Build update** asks for consent, then runs Git, Node and Bun in a temporary
+    checkout of the advertised commit with its pinned submodules. Those tools
+    must be on the client process's PATH. The source checkout is left untouched.
+  - Both channels stage without replacing the running build. **Restart to apply**
+    uses the host restart action and warns if you are in a call. If startup
+    never confirms the update, the next full launch restores the working
+    version. **Restore previous build** is available after a successful update.
 - **Backend:** the authenticated admin panel checks when opened and shows the
   same kind of link for newer backend releases, including full releases. This is
   an admin-panel notice, not a plugin popup for every connected viewer. Headless
@@ -165,8 +194,9 @@ compare semantic version numbers, not timestamps or lexicographic strings. A
 backend-only release does not hide an eligible full plugin release. If the last
 100 releases contain no eligible component, no notice is shown. GitHub rate
 limits, errors, malformed/oversized responses and offline operation are quiet
-and cannot block capture or administration. Checks time out after 10 seconds and
-bound GitHub responses to 2 MiB. No polling timer runs in the background.
+and cannot block capture or administration. Release checks time out after 10
+seconds and bound release lists to 2 MiB. The backend notice has no background
+polling timer.
 
 The plugin makes its request in the existing Electron main process; the admin
 browser contacts `api.github.com` directly. These unauthenticated public requests

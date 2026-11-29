@@ -26,7 +26,7 @@ describe("Equicord adapter manifest", () => {
         const zipImports = execFileSync("git", ["-C", "vendor/Equicord", "grep", "-l", '-e', 'from "zip-local"'], { encoding: "utf8" }).trim();
         expect(webBuild).toContain('import Zip from "zip-local"');
         expect(zipImports).toBe("scripts/build/buildWeb.mjs");
-        expect(buildAdapter).toContain('["run", "build", "--disable-updater"]');
+        expect(buildAdapter).toContain('["run", "build", "--disable-updater", "--standalone"]');
     });
 
     it("rejects an unexpected upstream dependency change", () => {

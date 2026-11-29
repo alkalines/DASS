@@ -705,6 +705,10 @@ checked for DASS inclusion.
 
 ## Install in standard Discord desktop with Equicord
 
+For update notifications and in-client Stable or Dev installation, use the
+[managed client setup](releasing.md#installing-a-downloaded-client-bundle).
+The steps below are for installing directly from the build checkout.
+
 Build using the commands above first. A normal installed Equicord bundle does
 not include DASS, and copying loose plugin files into Discord will not install it.
 Fully quit Discord, including its tray process. Then, only when you intend to

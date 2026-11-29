@@ -50,6 +50,13 @@ test("only stable, uploaded component assets qualify, never a downgrade", () => 
     expect(backendUpdate([backend("1.0.0")], "0.1.0-dev")).toBeUndefined();
 });
 
+test("managed stable installs only offer releases with both signed assets", () => {
+    const manifest = "dass-client-0.2.0.manifest.json";
+    const bundle = "dass-client-0.2.0.json.gz";
+    expect(availablePluginUpdate([full("0.3.0"), release("v0.2.0", [manifest])], "0.1.0", true)).toBeUndefined();
+    expect(availablePluginUpdate([full("0.3.0"), release("v0.2.0", [manifest, bundle])], "0.1.0", true)).toBe("0.2.0");
+});
+
 test("download destinations are reconstructed, never taken from remote URLs", () => {
     expect(pluginReleaseUrl("0.2.0")).toBe("https://github.com/alkalines/DASS/releases/tag/v0.2.0");
     expect(pluginReleaseUrl("../../evil")).toBeUndefined();
@@ -69,7 +76,7 @@ test("native release fetch omits credentials, refuses redirects and bounds respo
     const oversized = (async () => new Response(" ".repeat(2_097_153))) as typeof fetch;
     expect(await fetchPluginUpdate("0.1.0", new AbortController().signal, oversized)).toBeUndefined();
     const unavailable = (async () => new Response("rate limited", { status: 403 })) as typeof fetch;
-    expect(await fetchPluginUpdate("0.1.0", new AbortController().signal, unavailable)).toBeUndefined();
+    await expect(fetchPluginUpdate("0.1.0", new AbortController().signal, unavailable)).rejects.toThrow("HTTP 403");
 });
 
 test("workflow has no schedule, pins actions and keeps image publication behind client validation", () => {
@@ -118,36 +125,39 @@ test("every release publishes a version-suffixed Wings image before release crea
 
 test("notification teardown suppresses late results and repeated versions", async () => {
     const notifications: { title: string; onClick: () => void; }[] = [];
-    let resolveUpdate: (version: string) => void = () => {};
+    type Candidate = { channel: "stable"; id: string; };
+    let resolveUpdate: (result: { update: Candidate; }) => void = () => {};
     let cancelled = 0;
     let opened: string | undefined;
     const native = {
-        getPluginUpdate: () => new Promise<string>(resolve => { resolveUpdate = resolve; }),
-        cancelPluginUpdate: async () => { cancelled++; },
-        openPluginRelease: async (version: string) => { opened = version; }
+        checkClientUpdate: () => new Promise<{ update: Candidate; }>(resolve => { resolveUpdate = resolve; }),
+        cancelClientUpdateCheck: async () => { cancelled++; }
     };
     const source = readFileSync(new URL("../../plugins/dass/updateNotifications.ts", import.meta.url), "utf8")
         .replace(/^import .*;\n/gm, "").replace("export function", "function");
     const context = { VencordNative: { pluginHelpers: { DASS: native } }, showNotification: (value: typeof notifications[number]) => { notifications.push(value); },
-        isNewerRelease, start: undefined as unknown as () => () => void };
+        setTimeout, clearTimeout, start: undefined as unknown as (channel: "auto", open: (update: Candidate) => void) => () => void };
     runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(source) + "\nglobalThis.start = startUpdateNotifications;", context);
-    const stopped = context.start();
+    const start = () => context.start("auto", update => { opened = update.id; });
+    const result = { update: { channel: "stable", id: "0.2.0" } } as const;
+    const stopped = start();
     stopped();
-    resolveUpdate("0.2.0");
-    await Promise.resolve();
+    resolveUpdate(result);
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(notifications).toHaveLength(0);
     expect(cancelled).toBe(1);
-    const stop = context.start();
-    resolveUpdate("0.2.0");
-    await Promise.resolve();
+    const stop = start();
+    resolveUpdate(result);
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(notifications).toHaveLength(1);
     notifications[0].onClick();
     expect(opened).toBe("0.2.0");
     stop();
-    context.start();
-    resolveUpdate("0.2.0");
-    await Promise.resolve();
+    const stopAgain = start();
+    resolveUpdate(result);
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(notifications).toHaveLength(1);
+    stopAgain();
 });
 
 test("admin update notice uses authenticated local version but credential-free GitHub requests", async () => {
