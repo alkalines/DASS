@@ -34,7 +34,7 @@ describe("release plans", () => {
 
 test("backend-only releases do not hide or trigger plugin updates", () => {
     const releases = [backend("0.12.0"), full("0.10.0"), full("0.9.0")];
-    expect(availablePluginUpdate(releases, "0.9.0")).toBe("0.10.0");
+    expect(availablePluginUpdate(releases, "0.9.0")).toEqual({ channel: "stable", id: "0.10.0" });
     expect(backendUpdate(releases)?.version).toBe("0.12.0");
     expect(availablePluginUpdate([backend("0.12.0")], "0.9.0")).toBeUndefined();
 });
@@ -46,7 +46,7 @@ test("only stable, uploaded component assets qualify, never a downgrade", () => 
     expect(availablePluginUpdate(releases, "0.1.0")).toBeUndefined();
     expect(backendUpdate(releases)).toBeUndefined();
     expect(isNewerRelease("0.10.0", "0.9.0")).toBe(true);
-    expect(isNewerRelease("1.0.0", "0.1.0-dev")).toBe(false);
+    expect(isNewerRelease("1.0.0", "0.1.0-dev")).toBe(true);
     expect(backendUpdate([backend("1.0.0")], "0.1.0-dev")).toBeUndefined();
 });
 
@@ -54,7 +54,24 @@ test("managed stable installs only offer releases with both signed assets", () =
     const manifest = "dass-client-0.2.0.manifest.json";
     const bundle = "dass-client-0.2.0.json.gz";
     expect(availablePluginUpdate([full("0.3.0"), release("v0.2.0", [manifest])], "0.1.0", true)).toBeUndefined();
-    expect(availablePluginUpdate([full("0.3.0"), release("v0.2.0", [manifest, bundle])], "0.1.0", true)).toBe("0.2.0");
+    expect(availablePluginUpdate([full("0.3.0"), release("v0.2.0", [manifest, bundle])], "0.1.0", true)).toEqual({ channel: "stable", id: "0.2.0" });
+});
+
+test("Pre-release is opt-in, orders SemVer suffixes, and can graduate to Stable", () => {
+    const preview = (version: string, extra = {}) => release(`v${version}`,
+        [`dass-client-${version}.manifest.json`, `dass-client-${version}.json.gz`, `dass-equicord-${version}.zip`],
+        { prerelease: true, ...extra });
+    const releases = [full("0.2.0"), preview("0.3.0-rc.10"), preview("0.3.0-rc.2"), preview("0.3.0-rc.01"),
+        preview("0.4.0-beta.1", { draft: true }), preview("0.5.0-beta.1", { prerelease: false })];
+    expect(availablePluginUpdate(releases, "0.2.0")).toBeUndefined();
+    expect(availablePluginUpdate(releases, "0.3.0-rc.2", true, "prerelease")).toEqual({ channel: "prerelease", id: "0.3.0-rc.10" });
+    expect(availablePluginUpdate(releases, "0.2.0", false, "prerelease")).toEqual({ channel: "prerelease", id: "0.3.0-rc.10" });
+    expect(availablePluginUpdate([...releases, full("0.3.0")], "0.3.0-rc.10")).toEqual({ channel: "stable", id: "0.3.0" });
+    expect(availablePluginUpdate([...releases, full("0.3.0")], "0.3.0-rc.10", false, "prerelease")).toEqual({ channel: "stable", id: "0.3.0" });
+    expect(availablePluginUpdate([preview("1.0.0")], "0.3.0", false, "prerelease")).toEqual({ channel: "prerelease", id: "1.0.0" });
+    expect(availablePluginUpdate(releases, "0.3.0", true, "prerelease")).toBeUndefined();
+    expect(isNewerRelease("0.3.0-beta", "0.3.0-10")).toBe(true);
+    expect(isNewerRelease("0.3.0-rc.1", "0.3.0-rc")).toBe(true);
 });
 
 test("download destinations are reconstructed, never taken from remote URLs", () => {
@@ -70,7 +87,7 @@ test("native release fetch omits credentials, refuses redirects and bounds respo
         options = init;
         return Response.json([full("0.2.0")]);
     }) as typeof fetch;
-    expect(await fetchPluginUpdate("0.1.0", new AbortController().signal, mockFetch)).toBe("0.2.0");
+    expect(await fetchPluginUpdate("0.1.0", new AbortController().signal, mockFetch)).toEqual({ channel: "stable", id: "0.2.0" });
     expect(options?.credentials).toBe("omit");
     expect(options?.redirect).toBe("error");
     const oversized = (async () => new Response(" ".repeat(2_097_153))) as typeof fetch;

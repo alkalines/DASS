@@ -659,7 +659,7 @@ Scaffold tests do not typecheck the host-facing plugin or establish interoperabi
 
 Launching `vendor/Equibop` alone uses its default Equicord bundle, which does
 **not** contain DASS. You must build the plugin into a custom Equicord bundle and
-select it in Equibop. From the **DASS repository root**, with Bun 1.4.3, Node >=22
+select it in Equibop. From the **DASS repository root**, with Bun 1.4.5, Node >=22
 and Git available locally:
 
 ```sh
@@ -668,15 +668,11 @@ bun scripts/build-plugin.mjs
 ```
 
 The current build adapter targets Equicord
-`42a73345be4ada7359866fc5a198ec5dd40c6b84` (1.15.17.2), alongside the
+`9ee36e05ef2a22c5ea08d7e8071c0597d4f7cb6e` (1.15.20.0, upstream `dev`), alongside the
 Equibop submodule `eae7bc8fc4d25f09189c537876dde510a5e5436d` (3.3.3).
-Both upstreams were updated from `origin/main` on 2026-11-14 at the user's request.
-Equicord's manifests, catalogs and build scripts are unchanged from the previous
-pin, so the existing Bun lock is retained. GUI loading and capture on these revisions remain
-unverified; the earlier compatibility snapshot is historical.
-With Bun 1.4.4 on 2026-11-14, Equicord lint/typecheck and both bundles passed.
-All 362 tests in `bun test ./tests/plugin ./tests/admin/equicordManifest.test.js`
-passed (15,070 assertions). The Equibop host itself was not built or launched.
+Equicord's dependency declarations, catalogs and build scripts are unchanged from the
+previous pin, so the existing Bun lock is retained. With Bun 1.4.5 on 2026-11-30,
+lint, typecheck and both bundles passed. GUI loading and capture remain unverified.
 Upstream now lints with oxlint, which skips the
 gitignored `src/userplugins` directory when walking paths, so the adapter passes
 each staged TypeScript file explicitly.

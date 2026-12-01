@@ -35,13 +35,14 @@ Object.assign(globalThis, { VencordNative: { pluginHelpers: { DASS: {
 const storage = await import("../../plugins/dass/accountStorage");
 const account = { backendUrl: "https://dass.example", username: "alice", password: "a_separate_password" };
 
-test("release links only open the fixed project and validated stable versions", async () => {
-    for (const value of [undefined, null, {}, "https://evil.invalid", "../../evil", "0.1.0-rc.1", "0.1.0?x=y"]) {
+test("release links only open validated versions in the fixed project", async () => {
+    for (const value of [undefined, null, {}, "https://evil.invalid", "../../evil", "0.1.0-rc.01", "0.1.0?x=y", "0.2.0\n"]) {
         await native.openPluginRelease(undefined as never, value);
     }
     expect(openedReleaseUrls).toEqual([]);
     await native.openPluginRelease(undefined as never, "0.2.0");
-    expect(openedReleaseUrls).toEqual(["https://github.com/alkalines/DASS/releases/tag/v0.2.0"]);
+    await native.openPluginRelease(undefined as never, "0.3.0-rc.1");
+    expect(openedReleaseUrls).toEqual(["https://github.com/alkalines/DASS/releases/tag/v0.2.0", "https://github.com/alkalines/DASS/releases/tag/v0.3.0-rc.1"]);
 });
 
 test("remembered storage persists only native-produced ciphertext and can forget it", async () => {

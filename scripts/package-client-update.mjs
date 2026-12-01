@@ -4,10 +4,10 @@ import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { parseVersion } from "./release-plan.mjs";
+import { validateClientVersion } from "./release-plan.mjs";
 
 const [version, commit, dist, output] = process.argv.slice(2);
-parseVersion(version);
+validateClientVersion(version);
 if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("Expected the full DASS build commit.");
 if (!process.env.DASS_RELEASE_SIGNING_KEY) throw new Error("Configure the DASS_RELEASE_SIGNING_KEY repository secret for full releases.");
 const privateKey = createPrivateKey(process.env.DASS_RELEASE_SIGNING_KEY);

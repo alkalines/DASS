@@ -10,7 +10,7 @@ import type { PluginNative } from "@utils/types";
 import type { Channel, Update } from "./nativeUpdates";
 
 const Native = VencordNative.pluginHelpers.DASS as PluginNative<typeof import("./native")>;
-let notifiedId: string | undefined;
+const notifiedBuilds = new Set<string>();
 
 export function startUpdateNotifications(channel: Channel, open: (update: Update) => void): () => void {
     let stopped = false;
@@ -21,9 +21,10 @@ export function startUpdateNotifications(channel: Channel, open: (update: Update
             const { update, error } = await Native.checkClientUpdate(channel, true);
             if (stopped) return;
             retry = !!error;
-            if (update && update.id !== notifiedId) {
-                notifiedId = update.id;
-                const build = update.channel === "stable" ? `Version ${update.id}` : `Dev commit ${update.id.slice(0, 12)}`;
+            if (update && !notifiedBuilds.has(update.id)) {
+                notifiedBuilds.add(update.id);
+                const build = update.channel === "dev" ? `Dev commit ${update.id.slice(0, 12)}`
+                    : `${update.channel === "prerelease" ? "Pre-release" : "Version"} ${update.id}`;
                 void showNotification({ title: "DASS update available", body: `${build} is available. Click to open DASS Updates.`,
                     noPersist: true, onClick: () => { if (!stopped) open(update); } });
             }

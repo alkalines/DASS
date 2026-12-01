@@ -173,12 +173,19 @@ docker build --build-arg DASS_RELEASE_VERSION=0.1.0 --target runtime -t dass-bac
   per loaded client. Equicord's upstream updater remains disabled.
   - **Stable** offers signed releases to managed installs with a trusted key.
     Other installs can open the manual release page.
+  - **Pre-release** is opt-in and considers both Stable and GitHub pre-releases
+    tagged `v0.2.0` or `v0.2.0-rc.1`. It picks the newest
+    eligible build and accepts a newer Stable release. Managed downloads
+    require the same signing key and assets as Stable. The stable release
+    workflow remains unchanged; preview client assets can be built with
+    `DASS_RELEASE_VERSION=0.2.0-rc.1 bun scripts/build-plugin.mjs` and signed
+    with `scripts/package-client-update.mjs`.
   - **Dev** tracks the official `main` branch. A build made from that branch in
     an official checkout defaults to Dev; an explicit channel choice wins.
     **Build update** asks for consent, then runs Git, Node and Bun in a temporary
     checkout of the advertised commit with its pinned submodules. Those tools
     must be on the client process's PATH. The source checkout is left untouched.
-  - Both channels stage without replacing the running build. **Restart to apply**
+  - Updates stage without replacing the running build. **Restart to apply**
     uses the host restart action and warns if you are in a call. If startup
     never confirms the update, the next full launch restores the working
     version. **Restore previous build** is available after a successful update.
@@ -189,7 +196,8 @@ docker build --build-arg DASS_RELEASE_VERSION=0.1.0 --target runtime -t dass-bac
   authenticated and reports the compiled version, never an environment override
   supplied to an already built container.
 
-Checks read the newest 100 public GitHub Releases, ignore drafts/prereleases and
+Checks read the newest 100 public GitHub Releases, ignore drafts and (unless
+Pre-release is selected in the plugin) pre-releases, and
 compare semantic version numbers, not timestamps or lexicographic strings. A
 backend-only release does not hide an eligible full plugin release. If the last
 100 releases contain no eligible component, no notice is shown. GitHub rate

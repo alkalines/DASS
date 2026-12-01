@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { adaptEquicordManifest } from "./equicordManifest.mjs";
-import { parseVersion } from "./release-plan.mjs";
+import { validateClientVersion } from "./release-plan.mjs";
 
-const EQUICORD_REVISION = "42a73345be4ada7359866fc5a198ec5dd40c6b84";
+const EQUICORD_REVISION = "9ee36e05ef2a22c5ea08d7e8071c0597d4f7cb6e";
 const rootDirectory = fileURLToPath(new URL("../", import.meta.url));
 const vendorDirectory = join(rootDirectory, "vendor/Equicord");
 const checkoutDirectory = join(rootDirectory, "build/Equicord");
@@ -106,8 +106,9 @@ try {
         .replace('DASS_COMMIT = ""', `DASS_COMMIT = ${JSON.stringify(run("git", ["rev-parse", "HEAD"], rootDirectory, true))}`)
         .replace('DASS_DEV_BRANCH = ""', `DASS_DEV_BRANCH = ${JSON.stringify(trackDevBranch())}`);
     if (process.env.DASS_RELEASE_VERSION) {
-        parseVersion(process.env.DASS_RELEASE_VERSION);
-        releaseInfo = releaseInfo.replace('"0.1.0-dev"', JSON.stringify(process.env.DASS_RELEASE_VERSION));
+        validateClientVersion(process.env.DASS_RELEASE_VERSION);
+        releaseInfo = releaseInfo.replace('"0.1.0-dev"', JSON.stringify(process.env.DASS_RELEASE_VERSION))
+            .replace("DASS_RELEASE_BUILD: boolean = false", "DASS_RELEASE_BUILD: boolean = true");
     }
     sources.set("releaseInfo.ts", releaseInfo);
     const clientSources = [

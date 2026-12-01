@@ -18,6 +18,7 @@ const Native = VencordNative.pluginHelpers.DASS as PluginNative<typeof import(".
 const CHANNELS = [
     { label: "Automatic (Dev for a supported branch build)", value: "auto" },
     { label: "Stable", value: "stable" },
+    { label: "Pre-release", value: "prerelease" },
     { label: "Dev (build main locally)", value: "dev" }
 ] satisfies Array<{ label: string; value: Channel; }>;
 
@@ -102,16 +103,16 @@ export function UpdatePanel({ channel: initialChannel, changeChannel, inCall, ca
         relaunch();
     }
 
-    const releaseLink = update?.channel === "stable" ? pluginReleaseUrl(update.id) : undefined;
+    const releaseLink = update && update.channel !== "dev" ? pluginReleaseUrl(update.id) : undefined;
     const canInstall = status?.managed && (update?.channel === "dev" || status.stableReady);
     return <>
         <Paragraph>DASS Updates{status && ` · Installed: ${status.version}${status.commit ? ` (${status.commit.slice(0, 12)})` : ""}`}</Paragraph>
         {channel === "auto" && status && <Paragraph>Tracking {status.branch ? `Dev · ${status.branch}` : "Stable"}.</Paragraph>}
         {status && !status.managed && <Paragraph>Set up a managed DASS install once to install updates here.</Paragraph>}
-        {status?.managed && !status.stableReady && <Paragraph>Stable installation requires the DASS release public key.</Paragraph>}
+        {status?.managed && !status.stableReady && <Paragraph>Stable and Pre-release installation require the DASS release public key.</Paragraph>}
         {status?.rolledBack && <Paragraph>The last update did not finish starting. DASS restored the working build.</Paragraph>}
         <Select options={CHANNELS} isDisabled={busy} select={value => {
-            if (value !== "auto" && value !== "stable" && value !== "dev") return;
+            if (value !== "auto" && value !== "stable" && value !== "prerelease" && value !== "dev") return;
             setChannel(value);
             changeChannel(value);
             setUpdate(undefined);
@@ -119,7 +120,7 @@ export function UpdatePanel({ channel: initialChannel, changeChannel, inCall, ca
         }} isSelected={value => value === channel} serialize={value => String(value)} />
         <Button onClick={check} disabled={busy || status?.pending}>Check now</Button>
         {update && !status?.pending && <>
-            <Paragraph>{update.channel === "stable" ? `Stable ${update.id}` : `Dev main · ${update.id.slice(0, 12)}`}</Paragraph>
+            <Paragraph>{update.channel === "dev" ? `Dev main · ${update.id.slice(0, 12)}` : `${update.channel === "stable" ? "Stable" : "Pre-release"} ${update.id}`}</Paragraph>
             {releaseLink
                 ? <Button onClick={() => { void Native.openPluginRelease(update.id); }}>Release notes and manual download</Button>
                 : <a href={`https://github.com/${RELEASE_REPOSITORY}/commit/${update.id}`} target="_blank" rel="noreferrer">View commit</a>}

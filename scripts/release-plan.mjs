@@ -8,6 +8,15 @@ export function parseVersion(value) {
     return parts;
 }
 
+export function validateClientVersion(value) {
+    if (typeof value !== "string" || value.length > 64) throw new Error("Invalid client version.");
+    const match = /^([0-9.]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(value);
+    if (!match || match[0] !== value || match[2]?.split(".").some(id => /^0\d+$/.test(id))) {
+        throw new Error("Use a version such as 0.1.0 or 0.2.0-rc.1.");
+    }
+    parseVersion(match[1]);
+}
+
 export function compareVersions(left, right) {
     const a = parseVersion(left);
     const b = parseVersion(right);

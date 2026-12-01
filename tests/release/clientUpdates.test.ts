@@ -25,16 +25,16 @@ function node(args: string[], env = process.env) {
     return result.stdout.trim();
 }
 
-test("published Stable metadata and payload verify for both targets and reject tampering", () => {
+test.each(["1.2.3", "1.2.4-rc.1"])("published %s metadata and payload verify for both targets and reject tampering", version => {
     const { root, dist } = fixture();
     try {
         const keys = generateKeyPairSync("ed25519");
         const pem = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-        node(["scripts/package-client-update.mjs", "1.2.3", "a".repeat(40), dist, root], { ...process.env, DASS_RELEASE_SIGNING_KEY: pem });
+        node(["scripts/package-client-update.mjs", version, "a".repeat(40), dist, root], { ...process.env, DASS_RELEASE_SIGNING_KEY: pem });
         const publicKey = readFileSync(join(dist, "DASS-release-key.pem"), "utf8");
-        const envelope = readFileSync(join(root, "dass-client-1.2.3.manifest.json"));
-        const bundle = readFileSync(join(root, "dass-client-1.2.3.json.gz"));
-        const manifest = verifyReleaseManifest(envelope, publicKey, "1.2.3");
+        const envelope = readFileSync(join(root, `dass-client-${version}.manifest.json`));
+        const bundle = readFileSync(join(root, `dass-client-${version}.json.gz`));
+        const manifest = verifyReleaseManifest(envelope, publicKey, version);
         expect(unpackReleaseBundle(bundle, manifest, "desktop")["patcher.js"]).toContain("initial");
         expect(unpackReleaseBundle(bundle, manifest, "equibop")["main.js"]).toContain("initial");
         expect(() => verifyReleaseManifest(envelope, publicKey, "1.2.4")).toThrow("Invalid signed release manifest");
@@ -42,7 +42,7 @@ test("published Stable metadata and payload verify for both targets and reject t
         changed[0] ^= 1;
         expect(() => unpackReleaseBundle(changed, manifest, "equibop")).toThrow("verification failed");
         const badKey = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString();
-        expect(() => verifyReleaseManifest(envelope, badKey, "1.2.3")).toThrow("signature verification failed");
+        expect(() => verifyReleaseManifest(envelope, badKey, version)).toThrow("signature verification failed");
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

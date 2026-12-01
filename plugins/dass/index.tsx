@@ -187,6 +187,7 @@ const settings = definePluginSettings({
         options: [
             { label: "Automatic", value: "auto", default: true },
             { label: "Stable", value: "stable" },
+            { label: "Pre-release", value: "prerelease" },
             { label: "Dev", value: "dev" }
         ] as const,
         hidden: true,

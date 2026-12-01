@@ -4,8 +4,8 @@ This directory owns the Bun dependency lock used by `scripts/build-plugin.mjs`,
 not an Equicord fork or a client runtime helper.
 
 - Upstream source: `https://github.com/Equicord/Equicord.git`
-- Revision: `42a73345be4ada7359866fc5a198ec5dd40c6b84` (1.15.17.2)
-- Tooling for this update: Bun 1.4.4, Linux x64.
+- Revision: `9ee36e05ef2a22c5ea08d7e8071c0597d4f7cb6e` (1.15.20.0, upstream `dev`)
+- Tooling for this update: Bun 1.4.5, Linux x64.
 - Upstream license: GPL-3.0-or-later; local Discord type package: LGPL-3.0-or-later.
 
 The pinned manifest uses a relative `link:` dependency that Bun cannot migrate.
@@ -14,8 +14,8 @@ It resolves the flat catalog in `pnpm-workspace.yaml` into root dependency
 versions and registers the local types workspace with the same catalog for its
 own dependencies. No pnpm command is run. The lock was intentionally refreshed
 for the user-requested upstream update on 2026-11-11; later builds stay frozen.
-The 2026-11-14 source update leaves manifests, catalogs and build scripts unchanged,
-so the existing Bun lock is retained.
+The 2026-11-30 source update leaves dependency declarations, catalogs and build
+scripts unchanged, and the frozen install passed with the existing Bun lock.
 Upstream replaced ESLint and Stylelint with oxlint, oxlint-tsgolint and oxfmt
 (MIT), which ship platform-specific prebuilt binaries as optional dependencies;
 they are build tooling only. The local type package remains LGPL-3.0-or-later.
@@ -41,6 +41,6 @@ not needed for the validated build. Upstream `pnpm-lock.yaml` is never removed o
 edited. Other dependencies for unrelated Equicord plugins remain; DASS does not
 invoke external encoders or helpers.
 
-Revision or dependency changes require an intentional update of the build adapter
-and this lock, review of changed licenses/native requirements, and repeat lint,
-typecheck and bundle validation. Do not regenerate this lock during normal builds.
+Revision changes require updating the build adapter, reviewing changed licenses
+and native requirements, and repeating the frozen install, lint, typecheck and
+bundle validation. Update this lock intentionally when dependencies change.

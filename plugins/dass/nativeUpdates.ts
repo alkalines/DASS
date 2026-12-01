@@ -11,12 +11,12 @@ import { join } from "node:path";
 
 import { BrowserWindow, dialog, type IpcMainInvokeEvent } from "electron";
 
-import { DASS_COMMIT, DASS_DEV_BRANCH, DASS_VERSION, RELEASE_REPOSITORY } from "./releaseInfo";
-import { fetchPluginUpdate, isNewerRelease } from "./releaseUpdates";
+import { DASS_COMMIT, DASS_DEV_BRANCH, DASS_RELEASE_BUILD, DASS_VERSION, RELEASE_REPOSITORY } from "./releaseInfo";
+import { availablePluginUpdate, fetchPluginUpdate, type ReleaseChannel, releaseChannel, type ReleaseUpdate } from "./releaseUpdates";
 import { BUILD_FILES, type BuildTarget, object, releaseFiles, unpackReleaseBundle, verifyReleaseManifest } from "./signedUpdate";
 
-export type Channel = "auto" | "stable" | "dev";
-export type Update = { channel: "stable" | "dev"; id: string; };
+export type Channel = "auto" | ReleaseChannel | "dev";
+export type Update = ReleaseUpdate | { channel: "dev"; id: string; };
 type UpdateState = { pending: boolean; canRollback: boolean; rolledBack: boolean; };
 interface Bootstrap {
     target: BuildTarget;
@@ -31,6 +31,7 @@ const BRIDGE = Symbol.for("dass.clientUpdate.v1");
 const SHA = /^[a-f0-9]{40}$/;
 const GITHUB = `https://github.com/${RELEASE_REPOSITORY}`;
 const API = `https://api.github.com/repos/${RELEASE_REPOSITORY}`;
+const installedRelease = DASS_RELEASE_BUILD ? DASS_VERSION : "0.0.0";
 let backgroundRequest: AbortController | undefined;
 let installing = false;
 
@@ -47,7 +48,7 @@ function trustedWindow(event: IpcMainInvokeEvent) {
 }
 
 function chosenChannel(value: unknown): Update["channel"] | undefined {
-    if (value === "stable" || value === "dev") return value;
+    if (value === "stable" || value === "prerelease" || value === "dev") return value;
     if (value === "auto") return DASS_DEV_BRANCH ? "dev" : "stable";
 }
 
@@ -115,9 +116,7 @@ export async function checkClientUpdate(_: IpcMainInvokeEvent, preference: unkno
             const id = await devHead(controller.signal);
             return { update: id === DASS_COMMIT ? undefined : { channel, id } };
         }
-        const current = isNewerRelease(DASS_VERSION, "0.0.0") ? DASS_VERSION : "0.0.0";
-        const id = await fetchPluginUpdate(current, controller.signal, fetch, !!bootstrap()?.publicKey);
-        return { update: id ? { channel: "stable", id } : undefined };
+        return { update: await fetchPluginUpdate(installedRelease, controller.signal, fetch, !!bootstrap()?.publicKey, channel) };
     } catch {
         return { error: "Could not check GitHub for updates. Try again later." };
     } finally {
@@ -134,9 +133,11 @@ export function confirmClientBoot(event: IpcMainInvokeEvent) {
     if (trustedWindow(event)) bootstrap()?.confirm();
 }
 
-async function stableBuild(version: string, managed: Bootstrap) {
-    const current = isNewerRelease(DASS_VERSION, "0.0.0") ? DASS_VERSION : "0.0.0";
-    if (!managed.publicKey || !isNewerRelease(version, current)) throw new Error("This stable update is unavailable.");
+async function signedBuild(version: string, channel: ReleaseChannel, managed: Bootstrap) {
+    if (!managed.publicKey) throw new Error("This signed update is unavailable.");
+    const release = JSON.parse((await download(`${API}/releases/tags/v${version}`, 256 * 1024, AbortSignal.timeout(10_000))).toString("utf8"));
+    const candidate = availablePluginUpdate([release], installedRelease, true, channel);
+    if (candidate?.id !== version || candidate.channel !== channel) throw new Error("The release changed. Check for updates again.");
     const base = `${GITHUB}/releases/download/v${version}/dass-client-${version}`;
     const envelope = await download(`${base}.manifest.json`, 16 * 1024, AbortSignal.timeout(15_000), true);
     const manifest = verifyReleaseManifest(envelope, managed.publicKey, version);
@@ -197,8 +198,8 @@ export async function stageClientUpdate(event: IpcMainInvokeEvent, channel: unkn
     const managed = bootstrap();
     const window = trustedWindow(event);
     if (!managed || !window) return { ok: false, error: "This client does not have a managed DASS installation." };
-    if ((channel !== "stable" && channel !== "dev") || typeof id !== "string" || id.length > 64
-        || (channel === "dev" ? !SHA.test(id) : !/^\d+\.\d+\.\d+$/.test(id))) {
+    if ((channel !== "stable" && channel !== "prerelease" && channel !== "dev") || typeof id !== "string"
+        || (channel === "dev" ? !SHA.test(id) : !releaseChannel(id))) {
         return { ok: false, error: "Invalid update selection." };
     }
     if (installing || managed.status().pending) return { ok: false, error: "An update is already running or staged." };
@@ -212,7 +213,7 @@ export async function stageClientUpdate(event: IpcMainInvokeEvent, channel: unkn
                 : `Download signed DASS version ${id} from GitHub.`
         });
         if (response !== 0) return { ok: false };
-        const files = channel === "dev" ? await devBuild(id, managed.target) : await stableBuild(id, managed);
+        const files = channel === "dev" ? await devBuild(id, managed.target) : await signedBuild(id, channel, managed);
         managed.stage(files);
         return { ok: true };
     } catch (error) {
