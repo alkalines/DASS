@@ -1,137 +1,35 @@
 # Changelog
 
 Notable changes to Discord Alternative ScreenShare (DASS), newest first.
-Dates use `YYYY-MM-DD`; commit links identify implementations, not runtime acceptance.
-Publication status is recorded by [GitHub Releases](https://github.com/alkalines/DASS/releases), not by an entry's date.
-Uncommitted work has no commit ID until it is committed.
+For each release, add one `## [VERSION] - YYYY-MM-DD` entry and group
+user-visible changes under Added, Changed, and Fixed as appropriate. Link
+implementation commits by short ID and leave uncommitted changes unlinked.
+Record runtime validation separately. Keep planned work out of release entries;
+[GitHub Releases](https://github.com/alkalines/DASS/releases) records what was
+published. See the [release guide](releasing.md#changelog-and-release-notes).
 
-> [!WARNING]
-> DASS is experimental. Production use and unrestricted public deployment are not recommended. Functional tests are not an independent security audit.
+## [1.0]
 
-## [Unreleased]
-
-### Added
-
-- **Watch several streams:** one client can watch up to 16 streams at once, each
-  in its own tile with independent connection, reconnect and audio; stopping one
-  leaves the others. The backend allows 20 connections per account (directory,
-  publishing, 16 watches, reconnect slack); an account is meant for one client.
-  The plugin now logs in one connection at a time to avoid backend login
-  overload. Each watched stream uses its own media slot, so size
-  `DASS_MAX_MEDIA_SESSIONS` accordingly.
-- **Viewer auto-reconnect:** a watched stream that drops for a transient reason
-  (UDP/media loss, server `transport_failed`, setup timeout, socket loss,
-  overload) is re-watched automatically after 1, 2, 4, 8 and 15 seconds, with
-  the cause shown on the tile. Ended streams, removal, denial, revoked access,
-  changed identities and explicit stops are not retried. Publishers re-admit the
-  same already-approved device for the current stream without a new prompt.
-- **Log copying:** the admin Logs page can copy the selected source's last three
-  minutes (at most 100 entries); the plugin settings can copy the client's own
-  last three minutes (at most 100 entries), including events that never reached
-  the backend.
-
-### Changed
-
-- **Discord desktop picker:** choosing DASS now opens Discord's own Go Live
-  picker instead of a separate DASS dialog. Its source, quality and
-  stream-audio choices go to DASS without starting a Discord stream. Quality
-  ignores Nitro limits (Video and Auto use 1440p60, Documents source resolution
-  at 15 FPS, Custom the selected values) instead of the old 1080p30 cap.
-- **Discord-style call tiles:** DASS tiles use Discord's own hover overlay, LIVE
-  badge with quality, Watch Stream button, loading spinner and menu wording.
-- **Change Stream:** the share keeps running while the picker is open, and
-  cancelling changes nothing. A new source replaces the live tracks without
-  disconnecting viewers; toggling stream audio restarts the share with the
-  chosen source.
-- **Upstream refresh (2026-11-14):** the build now uses Equicord 1.15.17.2 at
-  `42a73345be4ada7359866fc5a198ec5dd40c6b84` and pins Equibop 3.3.3 at
-  `eae7bc8fc4d25f09189c537876dde510a5e5436d`. Equicord's existing Bun lock
-  is unchanged. Equibop capture/audio changes still need runtime acceptance.
-  Upstream replaced ESLint with oxlint, which skips the
-  gitignored `src/userplugins`, so the build adapter lints the staged DASS files
-  by explicit path. Rebuild with `bun scripts/build-plugin.mjs` and fully restart
-  the client.
-
-### Fixed
-
-- **Focused DASS tile failing on build 679109:** Discord's new stream drawing
-  toolbar parses every focused stream tile's participant id as a Discord stream
-  key, so focusing a DASS share showed "DASS stream tile failed" with
-  `Unknown stream type dass-remote`. Focused DASS tiles now skip that toolbar;
-  native Discord streams keep it. Build 679109 is now an approved build.
-- **DASS picker not opening on build 668923:** Discord now exports the Go Live
-  opener as an anonymous value and minifies `openModalLazy`, so the opener patch
-  stopped matching and Discord dropped the group. Choosing DASS closed the
-  share silently instead of showing the screen and window picker. The opener
-  patch matches both forms again; the picker modal patches were unaffected.
-- **Every connection failing with `socket`:** Discord's connection policy
-  blocked the client from reaching a custom backend, so login, watching and sharing
-  all failed instantly. DASS now allows exactly the configured HTTPS backend
-  origin (HTTPS and WSS) in Discord's policy while the plugin is enabled. Fully
-  restart the client once; reload Discord after changing the backend URL.
-- **Opening a stream tile on build 670026:** Discord now exports module values
-  directly instead of through a trailing alias, so the CallTile wrapper stopped
-  applying and DASS tiles reached Discord's native tile, which crashed with
-  “DASS call presentation failed. TypeError: Cannot read properties of
-  undefined (reading 'id')”. The wrapper now follows the `CallTile` display
-  name. The same build also broke the stream menu, Go Live picker opener,
-  focused-call auxiliary participants, own-voice-row LIVE badge and sidebar
-  stream card hooks; all match again, and build 670026 is now an approved build.
-- **Voice Connected Share button on build 661871:** Discord renamed the
-  panel's analytics export, so one replacement in the grouped Voice Connected
-  patch stopped matching and Discord dropped the whole group; the button no
-  longer showed the Discord / DASS chooser. The same rename also disabled the
-  own-voice-row LIVE badge, sidebar stream card stop hook and focused-watch
-  center control. All four patch groups match again, and build 661871 is now
-  an approved build.
-- **Viewers hearing themselves:** Discord desktop stream audio now uses Windows
-  process loopback like Discord's soundshare: a window shares only its
-  application's audio, and a screen shares everything except Discord. Screen
-  audio needs one Discord restart after enabling DASS.
-- **Change Stream closing the share:** choosing **Alterar a Transmissão** no
-  longer stops the stream and reconnects before showing the picker.
-- **Stream stability:** keyframe bursts no longer overflow 32-packet backend
-  queues (now 512 per viewer and per session ingress); a full viewer queue drops
-  packets for that viewer and requests a keyframe instead of disconnecting it;
-  media budgets drop excess packets instead of closing sessions; ICE
-  `Disconnected` gets a 15-second recovery window; large outgoing bursts are sent
-  in batches instead of failing; keyframe requests are no longer lost to rate
-  limiting, and the forced keyframe cadence dropped from 1 s to 3 s.
-- **Rekey blanking:** publishers relay a new media epoch to every approved viewer
-  before encrypting with it, and viewers keep one previous epoch, so a viewer
-  joining or reconnecting no longer blanks the stream for others.
-- **Publish while watching:** re-selecting the current voice channel no longer
-  stops both sharing and watching.
-- **Error messages:** signaling and media failures explain each code in plain
-  language and keep the bracketed code.
-- **Publisher stopped by a leaving viewer:** when an approved viewer's session
-  ended before its epoch key arrived (for example after an identity-check
-  failure), the backend's `rejected:invalid_state` closed the publisher's
-  connection and stopped the share. That relay is now skipped; the viewer keeps
-  its approval and gets a fresh key when it rejoins.
-- **Changed streamer identity:** a watch refused because the streamer's E2EE
-  identity changed now explains why on the tile and offers an explicit
-  **Trust new identity and watch** action instead of a generic setup error.
-
-### Validation and upgrade notes
-
-- Rebuild the backend **and** both clients. Plugin tests, lint, typecheck and
-  bundle builds passed with Bun 1.4.4. On 2026-10-25 the user reported that
-  `docker compose build backend` (formatting, Clippy with warnings denied,
-  locked tests) succeeded and the backend is running; the later diagnostic
-  allowlist addition for skipped relays has not been rebuilt yet.
-- Real-client runtime acceptance of reconnection, burst handling,
-  publish-while-watching and multi-stream watching is pending.
-
-## [1.0.1] - 2026-10-23
+**DASS 1.0 is out!** The notes below cover the current 1.0 source, including
+the 1.0.1 changes and later work since the
+[v1.0.0 pre-release](https://github.com/alkalines/DASS/releases/tag/v1.0.0).
+DASS remains experimental.
 
 ### Added
 
-- **Multi-client sharing:** experimental support for multiple publishers and viewers,
-  including publishing while watching another stream. Media sessions share two
-  backend UDP ports and remain resource-bounded; each client still watches one
-  remote stream at a time.
-  ([`4839b5b`](https://github.com/alkalines/DASS/commit/4839b5b))
+- **In-client updates:** check for signed Stable updates or build from Dev on a
+  managed install. Apply on restart, with rollback to the previous build.
+  ([`c46dfaa`](https://github.com/alkalines/DASS/commit/c46dfaa))
+- **Multi-client sharing and watching:** multiple publishers and viewers can
+  share the same backend, and you can publish while watching up to 16 streams.
+  Each watched stream has separate audio controls and automatically reconnects
+  after temporary connection failures. Media sessions share two backend UDP
+  ports and remain resource-bounded.
+  ([`4839b5b`](https://github.com/alkalines/DASS/commit/4839b5b),
+  [`0b3bb68`](https://github.com/alkalines/DASS/commit/0b3bb68))
+- **Shared diagnostics:** view recent server and client logs in the admin panel
+  or copy recent local logs from plugin settings.
+  ([`06a463d`](https://github.com/alkalines/DASS/commit/06a463d))
 - **Stream discovery recovery:** reconnect dropped directory connections with
   backoff and use `/dass_refresh` to refresh available streams without stopping
   an active share or watch session. Active media still needs restarting after a
@@ -145,6 +43,17 @@ Uncommitted work has no commit ID until it is committed.
 
 ### Changed
 
+- **Discord Desktop picker:** use Discord's Go Live picker for DASS source,
+  quality and audio settings.
+  ([`1a30d2a`](https://github.com/alkalines/DASS/commit/1a30d2a))
+- **Discord-style call tiles:** DASS tiles use Discord's own hover overlay, LIVE
+  badge with quality, Watch Stream button, loading spinner and menu wording.
+  ([`c0e23a0`](https://github.com/alkalines/DASS/commit/c0e23a0))
+- **Change Stream:** switch sources without disconnecting viewers. Turning
+  stream audio on or off restarts the share.
+  ([`22a9606`](https://github.com/alkalines/DASS/commit/22a9606))
+- Updated the Equicord and Equibop pins to 1.15.17.2 and 3.3.3.
+  ([`ba91041`](https://github.com/alkalines/DASS/commit/ba91041))
 - **Viewer approval:** automatic approval is now on by default for first-contact
   and unchanged pinned identities; existing saved preferences are retained.
   Disable it to require permission for each watch request. Changed keys still
@@ -153,6 +62,26 @@ Uncommitted work has no commit ID until it is committed.
   ([`82de96f`](https://github.com/alkalines/DASS/commit/82de96f))
 
 ### Fixed
+
+- Fixed opening a focused DASS tile on Discord build 679109.
+  ([`291d001`](https://github.com/alkalines/DASS/commit/291d001),
+  [`96b159e`](https://github.com/alkalines/DASS/commit/96b159e))
+- Restored the Share button, Go Live picker and stream tile controls affected
+  by Discord builds 661871, 668923 and 670026.
+  ([`5d72a59`](https://github.com/alkalines/DASS/commit/5d72a59),
+  [`03e8daa`](https://github.com/alkalines/DASS/commit/03e8daa))
+- Fixed connections to custom HTTPS backends that failed with `socket`.
+  ([`0ede716`](https://github.com/alkalines/DASS/commit/0ede716))
+- Windows screen audio excludes Discord call audio; window sharing captures
+  only the selected app. Restart Discord after enabling DASS for screen audio.
+  ([`7983676`](https://github.com/alkalines/DASS/commit/7983676))
+- Improved recovery from packet bursts and temporary connection drops. Fixed
+  shares blanking or stopping when viewers join, leave or reconnect.
+  ([`da74f08`](https://github.com/alkalines/DASS/commit/da74f08),
+  [`b1e4938`](https://github.com/alkalines/DASS/commit/b1e4938))
+- Reselecting the current voice channel no longer stops an active share or watch.
+- Stream tiles give clearer failure messages and let viewers explicitly trust
+  a changed publisher identity.
 
 - **Windows-to-Linux video:** corrected encrypted VP8 frame headers and preserved
   source RTP packet ordering and loss gaps during backend forwarding to address
@@ -172,6 +101,8 @@ Uncommitted work has no commit ID until it is committed.
 
 ### Validation and upgrade notes
 
+- Update the backend and both clients for the transport and diagnostics changes.
+  See the [client guide](plugin.md) for compatibility and testing status.
 - On 2026-10-23, the user reported partial improvement when streaming from a
   Windows client to a Linux client. Exact client builds and tested revisions were
   not supplied; full cross-platform runtime acceptance remains pending.
@@ -182,7 +113,7 @@ Uncommitted work has no commit ID until it is committed.
   added, but the implementation notes record validation blocked by Docker socket
   access. No new build or media validation is claimed by this changelog update.
 
-## [1.0.0] - 2026-10-22
+## [1.0.0] - Pre-release - 2026-10-22
 
 ### Added
 
