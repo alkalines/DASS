@@ -668,10 +668,10 @@ bun scripts/build-plugin.mjs
 ```
 
 The current build adapter targets Equicord
-`9ee36e05ef2a22c5ea08d7e8071c0597d4f7cb6e` (1.15.20.0, upstream `dev`), alongside the
-Equibop submodule `eae7bc8fc4d25f09189c537876dde510a5e5436d` (3.3.3).
+`4304c609a319a74d685cc84a43fa21d160a78fe7` (1.15.20.0, upstream `dev`), alongside the
+Equibop submodule `f7eca0edfb3bf8a194000ffa3109645a21381191` (3.3.5).
 Equicord's dependency declarations, catalogs and build scripts are unchanged from the
-previous pin, so the existing Bun lock is retained. With Bun 1.4.5 on 2026-11-30,
+previous pin, so the existing Bun lock is retained. With Bun 1.4.5 on 2026-12-04,
 lint, typecheck and both bundles passed. GUI loading and capture remain unverified.
 Upstream now lints with oxlint, which skips the
 gitignored `src/userplugins` directory when walking paths, so the adapter passes
@@ -686,7 +686,7 @@ current plugin build or installation path.
 
 `vendor/Equicord` is the shared upstream source. The adapter clones a dedicated
 `build/Equicord` checkout from that submodule on
-first use, verifies both pins, adapts the local
+first use, verifies the Equicord pin, adapts the local
 types dependency, resolves upstream catalog versions into the Bun manifest,
 registers the local types workspace and its catalog, stages `plugins/dass` under
 `src/userplugins/dass`, installs the
@@ -792,9 +792,9 @@ rebuild. Do not use Discord injection for Equibop.
 
 ## Build and run the Equibop host on Linux
 
-This sequence builds **the host only**, not the DASS-equipped Equicord bundle. It
-is source-inspected but untested by the agent. Build and select the custom bundle
-above to include DASS. Bun/client tooling runs locally, not in
+This sequence builds **the host only**. The checks and Linux x64 packaging passed
+for Equibop 3.3.5 with Bun 1.4.5; GUI launch is unverified. Build and select the
+custom bundle above to include DASS. Bun/client tooling runs locally, not in
 Docker. Prerequisites are Bun >=1.3.0, a desktop session, Electron's Linux runtime
 dependencies, and any native build prerequisites (including `libglib2.0-dev` when
 building libvesktop from source). Do not install host packages automatically.

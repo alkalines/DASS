@@ -4,7 +4,7 @@ This directory owns the Bun dependency lock used by `scripts/build-plugin.mjs`,
 not an Equicord fork or a client runtime helper.
 
 - Upstream source: `https://github.com/Equicord/Equicord.git`
-- Revision: `9ee36e05ef2a22c5ea08d7e8071c0597d4f7cb6e` (1.15.20.0, upstream `dev`)
+- Revision: `4304c609a319a74d685cc84a43fa21d160a78fe7` (1.15.20.0, upstream `dev`)
 - Tooling for this update: Bun 1.4.5, Linux x64.
 - Upstream license: GPL-3.0-or-later; local Discord type package: LGPL-3.0-or-later.
 
@@ -14,8 +14,9 @@ It resolves the flat catalog in `pnpm-workspace.yaml` into root dependency
 versions and registers the local types workspace with the same catalog for its
 own dependencies. No pnpm command is run. The lock was intentionally refreshed
 for the user-requested upstream update on 2026-11-11; later builds stay frozen.
-The 2026-11-30 source update leaves dependency declarations, catalogs and build
-scripts unchanged, and the frozen install passed with the existing Bun lock.
+The 2026-11-30 and 2026-12-04 source updates leave dependency declarations,
+catalogs and build scripts unchanged, and the frozen installs passed with the
+existing Bun lock.
 Upstream replaced ESLint and Stylelint with oxlint, oxlint-tsgolint and oxfmt
 (MIT), which ship platform-specific prebuilt binaries as optional dependencies;
 they are build tooling only. The local type package remains LGPL-3.0-or-later.

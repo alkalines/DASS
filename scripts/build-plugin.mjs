@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { adaptEquicordManifest } from "./equicordManifest.mjs";
 import { validateClientVersion } from "./release-plan.mjs";
 
-const EQUICORD_REVISION = "9ee36e05ef2a22c5ea08d7e8071c0597d4f7cb6e";
+const EQUICORD_REVISION = "4304c609a319a74d685cc84a43fa21d160a78fe7";
 const rootDirectory = fileURLToPath(new URL("../", import.meta.url));
 const vendorDirectory = join(rootDirectory, "vendor/Equicord");
 const checkoutDirectory = join(rootDirectory, "build/Equicord");
