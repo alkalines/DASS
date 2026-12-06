@@ -668,10 +668,10 @@ bun scripts/build-plugin.mjs
 ```
 
 The current build adapter targets Equicord
-`4304c609a319a74d685cc84a43fa21d160a78fe7` (1.15.20.0, upstream `dev`), alongside the
-Equibop submodule `f7eca0edfb3bf8a194000ffa3109645a21381191` (3.3.5).
+`d4c6a3be8a2b40db5ff4342148aaa5912efce903` (1.15.20.0, upstream `dev`), alongside the
+Equibop submodule `033422bb7431ea75791f003016613e9fb32cb464` (3.3.6, upstream `main`).
 Equicord's dependency declarations, catalogs and build scripts are unchanged from the
-previous pin, so the existing Bun lock is retained. With Bun 1.4.5 on 2026-12-04,
+previous pin, so the existing Bun lock is retained. With Bun 1.4.5 on 2026-12-06,
 lint, typecheck and both bundles passed. GUI loading and capture remain unverified.
 Upstream now lints with oxlint, which skips the
 gitignored `src/userplugins` directory when walking paths, so the adapter passes
@@ -793,7 +793,7 @@ rebuild. Do not use Discord injection for Equibop.
 ## Build and run the Equibop host on Linux
 
 This sequence builds **the host only**. The checks and Linux x64 packaging passed
-for Equibop 3.3.5 with Bun 1.4.5; GUI launch is unverified. Build and select the
+for Equibop 3.3.6 with Bun 1.4.5; GUI launch is unverified. Build and select the
 custom bundle above to include DASS. Bun/client tooling runs locally, not in
 Docker. Prerequisites are Bun >=1.3.0, a desktop session, Electron's Linux runtime
 dependencies, and any native build prerequisites (including `libglib2.0-dev` when
