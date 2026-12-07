@@ -8,6 +8,28 @@ Record runtime validation separately. Keep planned work out of release entries;
 [GitHub Releases](https://github.com/alkalines/DASS/releases) records what was
 published. See the [release guide](releasing.md#changelog-and-release-notes).
 
+## [Unreleased] - Pending
+
+### Added
+
+- **One-command client installer:** the Linux
+  (`curl -fsSL https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.sh | sh`)
+  and Windows
+  (`irm https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.ps1 | iex`)
+  commands clone or self-update DASS into `~/Documents/alkalines-DASS`,
+  check Bun/Git/Node prerequisites without installing them, build through
+  the pinned adapter, and configure Equibop on Linux or inject Discord
+  Desktop on Windows. See the [plugin guide](plugin.md#one-command-installation).
+
+### Pending / not released
+
+- The piped commands become usable once the installer scripts land on
+  `main`. Windows installer/injection acceptance, a from-clean
+  one-command clone, and Equibop GUI-load verification after
+  installer-written configuration remain pending; see the verified-vs-
+  intended notes in the [plugin guide](plugin.md#one-command-installation).
+  GUI loading, capture, and media compatibility are not claimed.
+
 ## [1.0]
 
 **DASS 1.0 is out!** The notes below cover the current 1.0 source, including

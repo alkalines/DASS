@@ -655,6 +655,128 @@ in `tooling/equicord`; Equibop retains its upstream `bun.lock`. The Rust test ch
 against the actual serialized protocol so frontend validation cannot silently drift.
 Scaffold tests do not typecheck the host-facing plugin or establish interoperability.
 
+## One-command installation
+
+On Linux and Windows, one command automates the manual procedure below. No
+prior clone is needed:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.ps1 | iex
+```
+
+Linux targets Equibop; Windows targets Discord Desktop. The cautious
+alternative is to download `scripts/install.sh` or `scripts/install.ps1`,
+inspect it, and run the local file (or run it from a local checkout). On
+Linux, options for the piped form go after `--` (`| sh -s -- --dry-run`);
+the Windows `irm | iex` form cannot take arguments, so download the script
+to pass options. When run from a local file, the entrypoint re-executes
+the updated copy once after updating the checkout, because the update may
+have replaced the file being run.
+
+What the installer does, in order:
+
+1. **Prerequisites first.** Bun (>= 1.3.0; tested with 1.4.5), Git, and
+   Node >= 22 are checked before anything is cloned, updated, built, or
+   written. A missing or too-old prerequisite stops the run with per-OS
+   install instructions (for Bun: `curl -fsSL https://bun.sh/install | bash`
+   on Linux, `powershell -c "irm bun.sh/install.ps1 | iex"` on Windows,
+   re-verified against the Bun installation docs on 2026-12-07). Nothing
+   is installed automatically.
+2. **Clone or self-update.** The entrypoint clones
+   `https://github.com/alkalines/DASS.git` (`main`) into the install
+   directory when absent, or fetch/fast-forwards an existing clean `main`
+   checkout (`pull --ff-only`, no merge/reset/stash), refreshes the pinned
+   submodules, and reports the cloned or previous -> new revision. This is
+   the update path: re-running the same command updates the checkout (and
+   the installer code) itself. A checkout that is unrelated, not a git
+   checkout root, a different remote, dirty, diverged, or not on `main`
+   stops the run untouched with the reason; a failed fetch (for example,
+   offline) does the same and names `--no-update`, which builds the
+   existing checkout as-is and reports its revision. Direct
+   `bun scripts/install.mjs` runs never pull unless `--update` is passed.
+3. **Build through the existing adapter.** The installer runs
+   `bun scripts/build-plugin.mjs` unchanged (Equicord
+   `d4c6a3be8a2b40db5ff4342148aaa5912efce903` 1.15.20.0, Equibop
+   `033422bb7431ea75791f003016613e9fb32cb464` 3.3.6) and verifies
+   `build/Equicord/dist/desktop/patcher.js` and
+   `build/Equicord/dist/equibop/main.js` exist. A failed build stops before
+   any client configuration.
+4. **Configure the selected client.**
+   - *Equibop (Linux default):* sets `equicordDir` in `state.json` to the
+     absolute `<repo>/build/Equicord/dist` (never `dist/equibop`),
+     preserving every other key, backing up to
+     `state.json.dass-backup-<timestamp>` and writing atomically. The data
+     directory is `$EQUICORD_USER_DATA_DIR` when set, otherwise the
+     platform candidates are probed (`$XDG_CONFIG_HOME`/`~/.config`,
+     `%APPDATA%`, lowercase and capitalised `equibop`, plus the Flatpak
+     `~/.var/app/org.equicord.equibop/config` paths); the write proceeds
+     only when exactly one candidate contains `state.json`. It refuses
+     when `<dist>/equibop/main.js` is missing, when `state.json` is not a
+     JSON object, or when Equibop appears to be running (fully quit it,
+     including the tray, and re-run; the installer never kills it). With
+     no unambiguous candidate it reports partial completion and prints the
+     exact directory to select in Developer Options.
+   - *Discord Desktop (Windows default):* refuses while Discord appears
+     to be running (fully quit, including the tray process; never killed),
+     then runs the existing `bun run inject` flow in
+     `<repo>/build/Equicord` with inherited stdio so you select the
+     Discord installation. Completion output reports only that the
+     injector ran against `<repo>/build/Equicord/dist/desktop`; it does
+     not claim verified GUI loading. Injection is never run for Equibop.
+5. **Report.** The final report names the install directory, revision
+   outcome (cloned / updated previous -> new / already current / as-is),
+   bundle path, and applied configuration, plus the remaining manual
+   steps: fully quit and restart the client, enable **DASS** in
+   Equicord -> Plugins, and set the backend URL in the plugin settings.
+   The installer never installs Bun/Git/Node or a client, never enables
+   the plugin toggle, never sets the backend URL, and handles no
+   credentials.
+
+Options (flag or environment variable): `--dir`/`DASS_INSTALL_DIR`
+(default `~/Documents/alkalines-DASS`, Windows
+`%USERPROFILE%\Documents\alkalines-DASS`, printed before any change),
+`--target=auto|equibop|discord-desktop`/`DASS_INSTALL_TARGET`,
+`--dry-run` (prints the resolved plan — prerequisites, paths, target,
+clone/update/refuse outcome, would-be writes — and changes nothing),
+`--no-update`, and `--update` for direct `install.mjs` runs. The manual
+procedures below remain the fallback and are unchanged.
+
+Verified on 2026-12-07 during implementation (Linux, Bun 1.4.5, Node 22):
+the `tests/installer` suite (version floors, directory/target resolution,
+every checkout classification branch including real temporary git
+checkouts, candidate selection, `state.json` merge/backup/idempotence and
+refusals, process-list parsing); `--dry-run` clone/fast-forward/current/
+refuse/`--no-update` plans from both `install.mjs` and `install.sh` in
+file and piped-stdin forms, with no disk changes; `install.sh` hand-off to
+the updated checkout's `install.mjs` with a stub checkout (bootstrapped
+exactly once, local-file re-exec exactly once); Bun-missing failures in
+both entrypoints creating nothing; full builds in place and in a scratch
+checkout under a temporary `--dir` producing both entry points, with a
+forced build failure stopping before configuration; and, on this machine,
+packaged Equibop 3.3.6 resolving to exactly one candidate,
+`~/.config/equibop/state.json` (lowercase name), with the running-client
+guard leaving `state.json` byte-identical while Equibop (AppImage) was
+running. `scripts/install.ps1` parses under pwsh 7.4.6 and its dry-run
+branches were exercised; the shipped script keeps its Windows host check.
+
+Intended but not yet verified: the piped commands against the published
+`main` branch (the scripts must land on `main` first; the piped-stdin form
+was verified locally instead); a from-clean one-command clone into
+`~/Documents/alkalines-DASS`; Equibop GUI loading and DASS enabling after
+a full restart with an installer-written `equicordDir`; the Flatpak data
+path probe; and all Windows execution — PowerShell dry-run, the
+Discord-running guard and `bun run inject` end to end, including whether
+`bun run inject` surfaces Equilotl failure reliably enough or the direct
+reviewed Equilotl `--install` invocation documented in
+[releasing.md](releasing.md) is needed instead. Until that Windows
+acceptance runs, the installer keeps the documented `bun run inject` flow
+and reports only that the injector ran. Build success alone does not
+verify GUI loading, capture, audio, or media on any platform.
+
 ## Build DASS for Equicord and Equibop
 
 Launching `vendor/Equibop` alone uses its default Equicord bundle, which does

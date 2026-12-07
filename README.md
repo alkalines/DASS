@@ -9,11 +9,46 @@ needs the DASS client.
 
 ## Install the client
 
-**One-command installation is coming.** On Linux, you'll paste the install
-command into your terminal. On Windows, you'll paste it into PowerShell.
+No prior clone is needed — paste one command:
 
-Until the installer is ready, see [Downloads](https://github.com/alkalines/DASS/releases)
-and the [manual installation guide](docs/plugin.md#build-dass-for-equicord-and-equibop).
+Linux (terminal):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.ps1 | iex
+```
+
+The command checks prerequisites first, clones DASS into
+`~/Documents/alkalines-DASS` (Windows: `%USERPROFILE%\Documents\alkalines-DASS`),
+updates that checkout to the latest `main`, builds the pinned Equicord
+bundle, and configures the matching client: Equibop on Linux, Discord
+Desktop on Windows. Re-running the same command updates the installed
+checkout itself and rebuilds; pass `--no-update` to build the existing
+checkout as-is instead. On Linux, options for the piped form go after
+`--` (for example `| sh -s -- --dry-run`); the Windows `irm | iex` form
+cannot take arguments, so download the script to pass options there.
+
+Bun is a prerequisite (≥ 1.3.0, alongside Git and Node ≥ 22): if anything
+is missing, the installer stops with per-OS instructions instead of
+installing it for you — on Linux that is
+`curl -fsSL https://bun.sh/install | bash`, on Windows
+`powershell -c "irm bun.sh/install.ps1 | iex"`.
+
+Cautious alternative: download `scripts/install.sh` or
+`scripts/install.ps1`, inspect it, and run the local file, or run it from a
+local checkout. The [manual installation guide](docs/plugin.md#build-dass-for-equicord-and-equibop)
+and the [Downloads](https://github.com/alkalines/DASS/releases) remain the
+fallback.
+
+After installation, fully quit and restart your client, enable **DASS** in
+Equicord → Plugins, and set the backend URL in the plugin settings. A
+successful install does not by itself verify GUI loading, capture, or media
+compatibility; see the [plugin guide](docs/plugin.md) for what is verified.
 
 ## Host a backend
 
