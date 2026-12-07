@@ -1,0 +1,41 @@
+schema: spec-driven
+
+# Project context
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+context: |
+  DASS — Discord Alternative ScreenShare: a TypeScript Equicord plugin
+  (`plugins/dass`) and a self-hosted Rust backend (`crates/backend`,
+  `crates/protocol`) that replaces Discord's screenshare transport while
+  keeping ordinary Discord voice independent.
+  Write all OpenSpec artifacts in English.
+  Read the root `AGENTS.md` first; it owns the project constraints. In
+  particular: Bun is for TypeScript/client tooling only, Rust/Cargo work
+  runs only in Docker, the client must not spawn helper processes, and
+  DASS credentials are separate from Discord credentials.
+  Separate intended behavior from verified behavior in specs and proposals;
+  name the supported Equicord/Equibop/Discord revisions when a spec depends
+  on them, and never present unverified runtime compatibility as fact.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
