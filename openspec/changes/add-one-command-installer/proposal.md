@@ -32,6 +32,9 @@ the bundle is produced.
   absent, or safely updating it to the latest `main` when present — and only
   then hands off to the installer code inside that checkout. The installer
   therefore updates itself (bootstrap and shared logic) on every run.
+- The cloned/updated branch defaults to `main` and can be selected with
+  `--branch <name>` (for example `--branch dev`); a build of a non-default
+  branch embeds that branch as the DASS updater's Dev tracking branch.
 - Default installation directory is `~/Documents/alkalines-DASS`
   (Windows: `%USERPROFILE%\Documents\alkalines-DASS`), used as the repository
   checkout location. It can be overridden (flag / environment variable). An

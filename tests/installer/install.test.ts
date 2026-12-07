@@ -12,11 +12,13 @@ import {
     hasRunningProcess,
     isBunVersionSupported,
     isDassRemoteUrl,
+    isValidBranchName,
     parseInstallerArgs,
     parseNodeMajor,
     parsePsProcessNames,
     parseTasklistProcessNames,
     parseVersion,
+    resolveBranch,
     resolveEquibopDataDirectory,
     resolveInstallDir,
     resolveTarget,
@@ -68,9 +70,11 @@ function makeCheckout({ behind = 0, dirty = false, branch = "main" } = {}) {
         run("-c", "user.email=test@example.invalid", "-c", "user.name=Test", "commit", "-m", "two");
         const head = run("rev-parse", "HEAD");
         run("update-ref", "refs/remotes/origin/main", head);
+        run("update-ref", `refs/remotes/origin/${branch}`, head);
         run("reset", "--hard", "HEAD~1");
     } else {
         run("update-ref", "refs/remotes/origin/main", "HEAD");
+        run("update-ref", `refs/remotes/origin/${branch}`, "HEAD");
     }
     if (dirty) writeFileSync(join(directory, "tracked.txt"), "dirty\n");
     return directory;
@@ -259,6 +263,71 @@ describe("checkout classification from real git facts", () => {
         const facts = collectCheckoutFacts(directory);
         expect(classifyCheckout(facts).action).toBe("refuse");
         expect(readFileSync(join(directory, "keep.txt"), "utf8")).toBe("precious\n");
+    });
+});
+
+
+describe("branch selection", () => {
+    test("defaults to main, env overrides, flag wins over env", () => {
+        expect(resolveBranch({ env: {} })).toBe("main");
+        expect(resolveBranch({ env: { DASS_INSTALL_BRANCH: "dev" } })).toBe("dev");
+        expect(resolveBranch({ branchFlag: "release/1.0.0", env: { DASS_INSTALL_BRANCH: "dev" } })).toBe("release/1.0.0");
+    });
+
+    test("rejects invalid branch names", () => {
+        expect(isValidBranchName("dev")).toBe(true);
+        expect(isValidBranchName("feature/some-thing.1")).toBe(true);
+        for (const invalid of ["", "-dev", "a..b", "a b", "dev/", "/dev", "dev..", "a//b"]) {
+            expect(isValidBranchName(invalid)).toBe(false);
+            expect(() => resolveBranch({ branchFlag: invalid, env: {} })).toThrow(/Invalid branch/);
+        }
+    });
+
+    test("--branch parses in both forms", () => {
+        expect(parseInstallerArgs(["--branch", "dev"])).toMatchObject({ branchFlag: "dev" });
+        expect(parseInstallerArgs(["--branch=dev"])).toMatchObject({ branchFlag: "dev" });
+        expect(() => parseInstallerArgs(["--branch"])).toThrow(/requires a branch/);
+    });
+
+    test("classification follows the selected branch", () => {
+        const devFacts = {
+            exists: true, isGitRepository: true, isRepositoryRoot: true,
+            remoteUrl: "https://github.com/alkalines/DASS.git", branch: "dev", dirty: false,
+            aheadOfOriginMain: 0, behindOriginMain: 0
+        };
+        expect(classifyCheckout(devFacts, { branch: "dev" }).action).toBe("current");
+        const wrongBranch = classifyCheckout({ ...devFacts, branch: "main" }, { branch: "dev" });
+        expect(wrongBranch.action).toBe("refuse");
+        expect(wrongBranch.reason).toContain('branch "main" instead of dev');
+        const behindDev = classifyCheckout({ ...devFacts, behindOriginMain: 2 }, { branch: "dev" });
+        expect(behindDev.action).toBe("fast-forward");
+        expect(behindDev.reason).toContain("origin/dev");
+    });
+
+    test("real git facts on a dev checkout classify against origin/dev", () => {
+        const directory = makeCheckout({ branch: "dev" });
+        const devFacts = collectCheckoutFacts(directory, "dev");
+        expect(devFacts.branch).toBe("dev");
+        expect(classifyCheckout(devFacts, { branch: "dev" }).action).toBe("current");
+        expect(classifyCheckout(collectCheckoutFacts(directory), { branch: "main" }).action).toBe("refuse");
+    });
+
+    test("CLI dry-run prints the dev clone plan and creates nothing", () => {
+        const parent = makeTempDirectory();
+        const missing = join(parent, "alkalines-DASS");
+        const result = runInstaller(["--dry-run", "--branch", "dev", "--dir", missing]);
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain("Branch: dev (explicit)");
+        expect(result.stdout).toContain("(dev) into the install directory");
+        expect(existsSync(missing)).toBe(false);
+    });
+
+    test("CLI dry-run reports a dev checkout current against origin/dev", () => {
+        const directory = makeCheckout({ branch: "dev" });
+        const result = runInstaller(["--dry-run", "--update", "--branch", "dev", "--dir", directory]);
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain("origin/dev");
+        expect(result.stdout).toContain("already at the latest known origin/dev");
     });
 });
 

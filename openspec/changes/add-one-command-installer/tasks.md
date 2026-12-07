@@ -36,6 +36,13 @@
 - [x] 6.2 Update `docs/plugin.md` with an installer section (what it automates, defaults, clone/self-update behavior and `--no-update`, `--dir`/`--target`/`--dry-run`, remaining manual steps, manual procedure kept as fallback, verified-vs-intended acceptance notes from 3.4/4.3), cross-reference from `docs/releasing.md` only if wording requires it, and add a Pending entry to `docs/change-logs.md`. Verify: docs state supported Equicord `d4c6a3be8a2b40db5ff4342148aaa5912efce903`/Equibop `033422bb7431ea75791f003016613e9fb32cb464` revisions and never claim GUI/capture verification from build success alone.
 - [x] 6.3 Run the full existing validation unaffected by this change: `bun test ./tests/plugin ./tests/release ./tests/installer` and one clean `bun scripts/build-plugin.mjs` from the repo root. Verify: all suites pass and the adapter output is unchanged (both bundles built).
 
+## 7. Branch selection and updater wiring (follow-up)
+
+- [x] 7.1 Add `--branch <name>`/`DASS_INSTALL_BRANCH` (default `main`, validated) to `scripts/install.mjs`: classification, fact collection, clone/fetch/pull, dry-run plans, and usage all use the selected branch; extend `tests/installer` (args, resolution, classification for `dev`, CLI dry-run clone/current plans). Verify: `bun test ./tests/installer` passes.
+- [x] 7.2 Mirror `--branch` in `scripts/install.sh` and `scripts/install.ps1` (`-Branch`): clone/fetch/pull and dry-run classification use the selected branch. Verify: `sh -n` passes, `sh` dry-runs resolve the `dev` clone and dev-current plans without touching disk, and the PowerShell script still parses under `pwsh`.
+- [x] 7.3 Wire the updater to the built branch: `scripts/build-plugin.mjs` embeds `DASS_DEV_BRANCH` for `main` or an origin-known branch (release builds unchanged), and `plugins/dass/nativeUpdates.ts` fetches/builds the embedded branch for Dev updates instead of hardcoding `main`. Verify: a scratch build on a `dev` checkout (with `origin/dev` known) embeds `dev`, a normal `main` build still embeds `main`, and `bun test ./tests/plugin ./tests/release ./tests/installer` plus a clean `bun scripts/build-plugin.mjs` pass.
+- [x] 7.4 Update README, `docs/plugin.md`, `docs/releasing.md`, and `docs/change-logs.md` for `--branch` and the updater behavior, keeping verified-vs-intended separation (Windows execution still pending). Verify: docs state the default `main`, the `dev` updater behavior, and supported revisions without claiming Windows/GUI verification.
+
 ## Workflow follow-up
 
 - Archive the change after the project's review requirements are satisfied.

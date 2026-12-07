@@ -32,6 +32,23 @@ const SHA = /^[a-f0-9]{40}$/;
 const GITHUB = `https://github.com/${RELEASE_REPOSITORY}`;
 const API = `https://api.github.com/repos/${RELEASE_REPOSITORY}`;
 const installedRelease = DASS_RELEASE_BUILD ? DASS_VERSION : "0.0.0";
+
+// The branch the Dev channel tracks: the one embedded at build time
+// (main for normal builds, the installer's --branch selection otherwise),
+// falling back to main for builds that embed none.
+function devBranchName(): string {
+    return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(DASS_DEV_BRANCH) && !DASS_DEV_BRANCH.includes("..")
+        ? DASS_DEV_BRANCH
+        : "main";
+}
+
+function devBranchRef(): string {
+    return `refs/heads/${devBranchName()}`;
+}
+
+function devBranchUrlPath(): string {
+    return devBranchName().split("/").map(part => encodeURIComponent(part)).join("/");
+}
 let backgroundRequest: AbortController | undefined;
 let installing = false;
 
@@ -88,9 +105,9 @@ async function download(url: string, maxBytes: number, signal: AbortSignal, redi
 }
 
 async function devHead(signal: AbortSignal) {
-    const response = object(JSON.parse((await download(`${API}/git/ref/heads/main`, 64 * 1024, signal)).toString("utf8")));
+    const response = object(JSON.parse((await download(`${API}/git/ref/heads/${devBranchUrlPath()}`, 64 * 1024, signal)).toString("utf8")));
     const { sha } = object(response.object);
-    if (response.ref !== "refs/heads/main" || typeof sha !== "string" || !SHA.test(sha)) throw new Error("Invalid dev branch response.");
+    if (response.ref !== devBranchRef() || typeof sha !== "string" || !SHA.test(sha)) throw new Error("Invalid dev branch response.");
     return sha;
 }
 
@@ -170,13 +187,13 @@ async function devBuild(commit: string, target: BuildTarget) {
     ));
     Object.assign(env, {
         GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", DASS_DEV_UPDATE: "main"
+        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", DASS_DEV_UPDATE: devBranchName()
     });
     const git = (...args: string[]) => runTool("git", ["-c", "protocol.file.allow=never", "-c", "core.hooksPath=.git/no-hooks", ...args], directory, env);
     try {
         await git("init", "--quiet");
         await git("remote", "add", "origin", `${GITHUB}.git`);
-        await git("fetch", "--no-tags", "--depth=1", "origin", "refs/heads/main");
+        await git("fetch", "--no-tags", "--depth=1", "origin", devBranchRef());
         if (await git("rev-parse", "FETCH_HEAD") !== commit) throw new Error("The dev branch moved during download. Check again.");
         await git("checkout", "--quiet", "--detach", commit);
         await git("submodule", "update", "--init", "--recursive", "--depth=1");
@@ -209,7 +226,7 @@ export async function stageClientUpdate(event: IpcMainInvokeEvent, channel: unkn
         const { response } = await dialog.showMessageBox(window, {
             type: "question", buttons: [action, "Cancel"], defaultId: 1, cancelId: 1, message: `${action} for DASS?`,
             detail: channel === "dev"
-                ? `Build ${id.slice(0, 12)} from the official DASS main branch using local Git, Node and Bun.`
+                ? `Build ${id.slice(0, 12)} from the official DASS ${devBranchName()} branch using local Git, Node and Bun.`
                 : `Download signed DASS version ${id} from GitHub.`
         });
         if (response !== 0) return { ok: false };

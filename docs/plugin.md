@@ -687,10 +687,13 @@ What the installer does, in order:
    re-verified against the Bun installation docs on 2026-12-07). Nothing
    is installed automatically.
 2. **Clone or self-update.** The entrypoint clones
-   `https://github.com/alkalines/DASS.git` (`main`) into the install
-   directory when absent, or fetch/fast-forwards an existing clean `main`
-   checkout (`pull --ff-only`, no merge/reset/stash), refreshes the pinned
-   submodules, and reports the cloned or previous -> new revision. This is
+   `https://github.com/alkalines/DASS.git` into the install directory when
+   absent, or fetch/fast-forwards an existing clean checkout, for the
+   selected branch (`pull --ff-only`, no merge/reset/stash), refreshes the
+   pinned submodules, and reports the cloned or previous -> new revision.
+   The branch defaults to `main`; `--branch <name>` (or
+   `DASS_INSTALL_BRANCH`) selects another branch such as `dev`, and the
+   same clean-checkout rules apply to it. This is
    the update path: re-running the same command updates the checkout (and
    the installer code) itself. A checkout that is unrelated, not a git
    checkout root, a different remote, dirty, diverged, or not on `main`
@@ -740,9 +743,15 @@ Options (flag or environment variable): `--dir`/`DASS_INSTALL_DIR`
 (default `~/Documents/alkalines-DASS`, Windows
 `%USERPROFILE%\Documents\alkalines-DASS`, printed before any change),
 `--target=auto|equibop|discord-desktop`/`DASS_INSTALL_TARGET`,
+`--branch <name>`/`DASS_INSTALL_BRANCH` (default `main`),
 `--dry-run` (prints the resolved plan — prerequisites, paths, target,
-clone/update/refuse outcome, would-be writes — and changes nothing),
-`--no-update`, and `--update` for direct `install.mjs` runs. The manual
+branch, clone/update/refuse outcome, would-be writes — and changes
+nothing), `--no-update`, and `--update` for direct `install.mjs` runs.
+A build of a branch known to origin embeds that branch as the in-client
+updater's Dev tracking branch (`DASS_DEV_BRANCH`): normal `main` builds
+embed `main`, an installer `--branch dev` build embeds `dev`, and the
+Dev update channel then checks and builds that branch. Release-version
+builds embed no tracking branch, as before. The manual
 procedures below remain the fallback and are unchanged.
 
 Verified on 2026-12-07 during implementation (Linux, Bun 1.4.5, Node 22):
@@ -762,10 +771,18 @@ packaged Equibop 3.3.6 resolving to exactly one candidate,
 guard leaving `state.json` byte-identical while Equibop (AppImage) was
 running. `scripts/install.ps1` parses under pwsh 7.4.6 and its dry-run
 branches were exercised; the shipped script keeps its Windows host check.
+For `--branch`: installer tests cover branch parsing/resolution and
+`dev` classification and dry-run plans in `install.mjs`, `install.sh`,
+and the PowerShell logic; scratch builds verified the updater embedding
+rule end to end (`main` builds embed `main`, a `dev` checkout known to
+origin embeds `dev`, a local-only branch embeds nothing).
 
 Intended but not yet verified: the piped commands against the published
 `main` branch (the scripts must land on `main` first; the piped-stdin form
-was verified locally instead); a from-clean one-command clone into
+was verified locally instead); `--branch dev` against a published `dev`
+branch (origin has none yet, so the embedding was verified in a scratch
+checkout with `origin/dev` simulated, and a live in-client Dev update
+check against `refs/heads/dev` remains pending); a from-clean one-command clone into
 `~/Documents/alkalines-DASS`; Equibop GUI loading and DASS enabling after
 a full restart with an installer-written `equicordDir`; the Flatpak data
 path probe; and all Windows execution — PowerShell dry-run, the

@@ -13,8 +13,9 @@ then run .\install.ps1). A local checkout run behaves the same way.
 What this bootstrap does, before any build starts:
   1. Checks Bun (>= 1.3.0), Git, and Node (>= 22). It never installs them.
   2. Clones https://github.com/alkalines/DASS.git into the install
-     directory when absent, or fast-forwards an existing clean `main`
-     checkout (fetch + pull --ff-only + submodule refresh), so re-running
+     directory when absent, or fast-forwards an existing clean checkout
+     of the selected branch (default `main`; -Branch <name>) (fetch +
+     pull --ff-only + submodule refresh), so re-running
      this command updates the installed checkout — and this installer —
      itself. A directory that cannot be updated safely is left untouched.
   3. Hands off to `bun <checkout>\scripts\install.mjs` from the updated
@@ -35,6 +36,7 @@ Linux users: use scripts/install.sh instead.
 param(
     [string]$Dir,
     [string]$Target,
+    [string]$Branch,
     [switch]$Update,
     [switch]$NoUpdate,
     [switch]$DryRun,
@@ -64,6 +66,8 @@ Options:
   -Target <value>    auto | equibop | discord-desktop (default:
                      discord-desktop on Windows; env DASS_INSTALL_TARGET).
                      Forwarded to install.mjs.
+  -Branch <name>     Branch to clone/update (default: main; env
+                     DASS_INSTALL_BRANCH).
   -NoUpdate          Do not fetch/pull; build the existing checkout as-is.
                      Requires an existing checkout.
   -DryRun            Print the resolved plan and change nothing on disk.
@@ -105,7 +109,7 @@ function Test-DassRemote {
 }
 
 function Get-CheckoutClassification {
-    param([string]$Directory, [bool]$SkipUpdate)
+    param([string]$Directory, [bool]$SkipUpdate, [string]$BranchName)
     $result = @{ Action = ''; Reason = ''; Revision = '' }
     if (-not (Test-Path $Directory)) {
         if ($SkipUpdate) {
@@ -145,12 +149,12 @@ function Get-CheckoutClassification {
         return $result
     }
     $branch = Invoke-GitCapture $Directory @('branch', '--show-current')
-    if ($branch -ne 'main') {
+    if ($branch -ne $BranchName) {
         $result.Action = 'refuse'
         if ($branch) {
-            $result.Reason = "the checkout is on branch `"$branch`" instead of main"
+            $result.Reason = "the checkout is on branch `"$branch`" instead of $BranchName"
         } else {
-            $result.Reason = 'the checkout is in detached HEAD state instead of main'
+            $result.Reason = "the checkout is in detached HEAD state instead of $BranchName"
         }
         return $result
     }
@@ -161,30 +165,30 @@ function Get-CheckoutClassification {
         $result.Reason = 'the checkout has uncommitted changes'
         return $result
     }
-    $originMain = Invoke-GitCapture $Directory @('rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main')
-    if ($null -ne $originMain) {
-        if ($result.Revision -eq $originMain) {
+    $originBranch = Invoke-GitCapture $Directory @('rev-parse', '--verify', '--quiet', "refs/remotes/origin/$BranchName")
+    if ($null -ne $originBranch) {
+        if ($result.Revision -eq $originBranch) {
             $result.Action = 'current'
-            $result.Reason = 'checkout is already at the latest known origin/main'
+            $result.Reason = "checkout is already at the latest known origin/$BranchName"
         } else {
-            & git -C $Directory merge-base --is-ancestor $result.Revision $originMain 2>$null
+            & git -C $Directory merge-base --is-ancestor $result.Revision $originBranch 2>$null
             if ($LASTEXITCODE -eq 0) {
                 $result.Action = 'fast-forward'
-                $result.Reason = 'clean DASS checkout on main is behind origin/main'
+                $result.Reason = "clean DASS checkout on $BranchName is behind origin/$BranchName"
             } else {
-                & git -C $Directory merge-base --is-ancestor $originMain $result.Revision 2>$null
+                & git -C $Directory merge-base --is-ancestor $originBranch $result.Revision 2>$null
                 if ($LASTEXITCODE -eq 0) {
                     $result.Action = 'current'
-                    $result.Reason = 'local main is ahead of origin/main; there is nothing to fast-forward'
+                    $result.Reason = "local $BranchName is ahead of origin/$BranchName; there is nothing to fast-forward"
                 } else {
                     $result.Action = 'refuse'
-                    $result.Reason = 'local main and origin/main have diverged'
+                    $result.Reason = "local $BranchName and origin/$BranchName have diverged"
                 }
             }
         }
     } else {
         $result.Action = 'update'
-        $result.Reason = 'relation to origin/main is not known without fetching'
+        $result.Reason = "relation to origin/$BranchName is not known without fetching"
     }
     return $result
 }
@@ -211,6 +215,12 @@ for ($index = 0; $index -lt $RemainingArgs.Count; $index++) {
         if (-not $Target) { $Target = $RemainingArgs[$index] }
     } elseif ($token.StartsWith('--target=')) {
         if (-not $Target) { $Target = $token.Substring(9) }
+    } elseif ($token -eq '--branch') {
+        $index++
+        if ($index -ge $RemainingArgs.Count) { throw '--branch requires a branch name.' }
+        if (-not $Branch) { $Branch = $RemainingArgs[$index] }
+    } elseif ($token.StartsWith('--branch=')) {
+        if (-not $Branch) { $Branch = $token.Substring(9) }
     } elseif ($token -eq '--update') {
         $Update = $true
     } elseif ($token -eq '--no-update') {
@@ -286,8 +296,16 @@ if (-not [System.IO.Path]::IsPathRooted($installDir)) {
 $installDir = [System.IO.Path]::GetFullPath($installDir)
 Write-Host "Install directory: $installDir"
 
+$branchName = $Branch
+if (-not $branchName) { $branchName = $env:DASS_INSTALL_BRANCH }
+if (-not $branchName) { $branchName = 'main' }
+if ($branchName -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or $branchName.Contains('..') -or $branchName.EndsWith('/') -or $branchName.EndsWith('.')) {
+    throw "Invalid branch name: $branchName (expected a plain name such as main or dev)."
+}
+Write-Host "Branch: $branchName"
+
 $skipUpdate = [bool]$NoUpdate
-$classification = Get-CheckoutClassification $installDir $skipUpdate
+$classification = Get-CheckoutClassification $installDir $skipUpdate $branchName
 
 # --- Dry run: print the plan, change nothing --------------------------------
 
@@ -296,7 +314,7 @@ if ($DryRun) {
     Write-Host "  Prerequisites: Bun $bunVersion, Git present, Node $nodeVersion."
     switch ($classification.Action) {
         'clone' {
-            Write-Host "  Checkout: clone $($script:RepositoryUrl) (main) into $installDir, refresh submodules, then hand off to scripts\install.mjs from that checkout."
+            Write-Host "  Checkout: clone $($script:RepositoryUrl) ($branchName) into $installDir, refresh submodules, then hand off to scripts\install.mjs from that checkout."
         }
         'fast-forward' {
             Write-Host "  Checkout: fetch origin/main and fast-forward the clean checkout in $installDir ($($classification.Reason)), refresh submodules, then hand off to scripts\install.mjs."
@@ -327,8 +345,8 @@ if ($DryRun) {
 
 switch ($classification.Action) {
     'clone' {
-        & git clone --branch main $script:RepositoryUrl $installDir
-        if ($LASTEXITCODE -ne 0) { throw "Cloning $($script:RepositoryUrl) into $installDir failed." }
+        & git clone --branch $branchName $script:RepositoryUrl $installDir
+        if ($LASTEXITCODE -ne 0) { throw "Cloning $($script:RepositoryUrl) ($branchName) into $installDir failed." }
         Refresh-Submodules $installDir
         $clonedRevision = Invoke-GitCapture $installDir @('rev-parse', 'HEAD')
         Write-Host "Cloned DASS into $installDir at revision $clonedRevision."
@@ -354,19 +372,19 @@ switch ($classification.Action) {
 
 if ($classification.Action -eq 'fast-forward' -or $classification.Action -eq 'update') {
     $previousRevision = $classification.Revision
-    & git -C $installDir fetch origin main
+    & git -C $installDir fetch origin $branchName
     if ($LASTEXITCODE -ne 0) {
         throw 'Self-update failed: fetching the latest main did not succeed (for example, there is no network connection). Nothing was built. Re-run with -NoUpdate to proceed with the existing checkout as-is.'
     }
-    $classification = Get-CheckoutClassification $installDir $skipUpdate
+    $classification = Get-CheckoutClassification $installDir $skipUpdate $branchName
     if ($classification.Action -eq 'current') {
         Refresh-Submodules $installDir
         $currentRevision = Invoke-GitCapture $installDir @('rev-parse', 'HEAD')
         Write-Host "Checkout in $installDir is already up to date at revision $currentRevision."
     } elseif ($classification.Action -eq 'fast-forward') {
-        & git -C $installDir pull --ff-only origin main
+        & git -C $installDir pull --ff-only origin $branchName
         if ($LASTEXITCODE -ne 0) {
-            throw "Fast-forwarding $installDir failed; local main and origin/main may have diverged. Nothing was merged. Resolve this, or re-run with -NoUpdate to build the existing checkout as-is."
+            throw "Fast-forwarding $installDir failed; local $branchName and origin/$branchName may have diverged. Nothing was merged. Resolve this, or re-run with -NoUpdate to build the existing checkout as-is."
         }
         Refresh-Submodules $installDir
         $newRevision = Invoke-GitCapture $installDir @('rev-parse', 'HEAD')
@@ -381,6 +399,7 @@ if ($classification.Action -eq 'fast-forward' -or $classification.Action -eq 'up
 # Arguments for the shared installer (installer-style tokens).
 $forwardArgs = @("--dir=$installDir")
 if ($Target) { $forwardArgs += "--target=$Target" }
+$forwardArgs += "--branch=$branchName"
 if ($NoUpdate) { $forwardArgs += '--no-update' }
 if ($DryRun) { $forwardArgs += '--dry-run' }
 if ($Update) { $forwardArgs += '--update' }
@@ -392,6 +411,7 @@ if (-not $env:DASS_INSTALL_REEXECUTED -and $scriptPath -and (Test-Path $scriptPa
     $updatedScript = Join-Path $installDir 'scripts\install.ps1'
     if (Test-Path $updatedScript) {
         $psForwardArgs = @('-Dir', $installDir)
+        $psForwardArgs += @('-Branch', $branchName)
         if ($Target) { $psForwardArgs += @('-Target', $Target) }
         if ($NoUpdate) { $psForwardArgs += '-NoUpdate' }
         if ($DryRun) { $psForwardArgs += '-DryRun' }

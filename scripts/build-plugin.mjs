@@ -29,9 +29,20 @@ function digest(contents) {
 function trackDevBranch() {
     if (process.env.DASS_RELEASE_VERSION) return "";
     const origin = spawnSync("git", ["config", "--local", "--get", "remote.origin.url"], { cwd: rootDirectory, encoding: "utf8" }).stdout?.trim() ?? "";
+    if (!/^(?:https:\/\/github\.com\/|git@github\.com:)alkalines\/DASS(?:\.git)?$/i.test(origin)) return "";
     const branch = run("git", ["branch", "--show-current"], rootDirectory, true);
-    return /^(?:https:\/\/github\.com\/|git@github\.com:)alkalines\/DASS(?:\.git)?$/i.test(origin)
-        && (branch === "main" || (!branch && process.env.DASS_DEV_UPDATE === "main")) ? "main" : "";
+    if (branch) {
+        // Embed the branch the Dev updater should track: main always, and
+        // any other branch (for example dev, selected with the installer's
+        // --branch) once origin knows it. An installer clone/fetch of that
+        // branch creates the remote-tracking ref this checks.
+        if (branch === "main") return "main";
+        const knownToOrigin = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { cwd: rootDirectory, encoding: "utf8" });
+        return knownToOrigin.status === 0 ? branch : "";
+    }
+    // Detached in-client Dev-update builds name their branch explicitly.
+    const requested = process.env.DASS_DEV_UPDATE ?? "";
+    return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(requested) && !requested.includes("..") ? requested : "";
 }
 
 try {

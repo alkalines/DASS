@@ -97,16 +97,22 @@ clone or modification happens.
 ### Requirement: Entrypoint clones and self-updates the repository
 
 Run via the one-command entrypoint, the installer SHALL clone
-`https://github.com/alkalines/DASS.git` (`main`) into an absent install
-directory, or fast-forward an existing clean `main` DASS checkout to the
-latest `origin/main`, refreshing submodules in both cases. Build/configure
-steps SHALL run the installer code from that updated checkout. A checkout
-that cannot be safely updated SHALL stop the run untouched.
+`https://github.com/alkalines/DASS.git` into an absent install directory, or
+fast-forward an existing clean checkout to the latest `origin/<branch>`.
+The branch defaults to `main` and is selectable with `--branch <name>` (or
+`DASS_INSTALL_BRANCH`), applying to clone, fetch, fast-forward, and the
+clean-checkout requirement alike. Build steps SHALL run from that updated
+checkout, and an unsafe checkout SHALL stop the run untouched.
 
 #### Scenario: Fresh install clones the repository
 
 - **WHEN** the installation directory does not exist
-- **THEN** the installer clones `https://github.com/alkalines/DASS.git` (`main`) into it, initializes the pinned submodules, reports the cloned revision, and builds from that checkout
+- **THEN** the installer clones `https://github.com/alkalines/DASS.git` (`main` by default, or the `--branch` selection) into it, initializes the pinned submodules, reports the cloned revision, and builds from that checkout
+
+#### Scenario: User selects a different branch
+
+- **WHEN** the user passes `--branch dev` (or sets `DASS_INSTALL_BRANCH=dev`)
+- **THEN** the installer clones or fast-forwards the `dev` checkout instead of `main`, reports the outcome for that branch, and refuses other-branch, dirty, or diverged checkouts for that branch exactly as it would for `main`
 
 #### Scenario: Re-run updates an existing checkout
 
@@ -151,6 +157,26 @@ Equibop bundle entry points to exist under `<repo>/build/Equicord/dist`.
 
 - **WHEN** the build adapter exits non-zero
 - **THEN** the installer reports the failure, exits non-zero, and does not inject into Discord or modify Equibop settings
+
+### Requirement: A non-default branch build configures the DASS updater for that branch
+
+When the installer builds a checkout of a branch other than `main`, the
+build SHALL embed that branch as the updater's Dev tracking branch
+(`DASS_DEV_BRANCH`) whenever the branch is known to the official origin
+(which a clone or fetch of the branch guarantees), and the in-client Dev
+update channel SHALL fetch and build that embedded branch instead of
+hardcoding `main`. Release-version builds SHALL remain unchanged (no Dev
+tracking branch embedded).
+
+#### Scenario: Build from the dev branch tracks dev updates
+
+- **WHEN** the installer clones or updates `--branch dev` from the official origin and builds it
+- **THEN** the resulting bundle embeds `dev` as its Dev tracking branch, so later in-client Dev updates check and build `refs/heads/dev`
+
+#### Scenario: Main builds behave as before
+
+- **WHEN** the installer builds the default `main` checkout
+- **THEN** the bundle embeds `main` as its Dev tracking branch and Dev updates continue to track `refs/heads/main`
 
 ### Requirement: Windows configures Discord Desktop by injection
 

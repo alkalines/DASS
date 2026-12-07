@@ -272,6 +272,30 @@ recorded in docs as runtime acceptance, per project rules. Existing suites
 (`bun test ./tests/plugin ./tests/release`) must stay green; the adapter and
 plugin are not modified.
 
+### 10. Branch selection (`--branch`, default `main`) and updater embedding
+
+Follow-up decision (post-approval): the entrypoints and `install.mjs`
+accept `--branch <name>` / `DASS_INSTALL_BRANCH`, defaulting to `main`.
+Clone (`--branch`), fetch, `pull --ff-only`, the clean-checkout
+classification, and dry-run plans all use the selected branch; the
+refuse-* untouched rules are unchanged. This supersedes the earlier
+origin/main-only wording in Decisions 1/4/8.
+
+Because a `--branch dev` install was expected to have the DASS updater
+already configured for it, the Dev update channel is wired to the branch
+embedded at build time instead of hardcoding `main`:
+
+- `scripts/build-plugin.mjs` embeds `DASS_DEV_BRANCH` as the current
+  branch when the checkout's origin is the official repository and the
+  branch is `main` or known to origin (a remote-tracking ref exists,
+  which an installer clone/fetch of that branch guarantees). Detached
+  in-client Dev-update builds embed the validated `DASS_DEV_UPDATE`
+  value. Release-version builds still embed nothing.
+- `plugins/dass/nativeUpdates.ts` derives the Dev branch from the
+  validated embedded value (falling back to `main`): `devHead` fetches
+  `refs/heads/<branch>`, the Dev build fetches the same ref and passes it
+  as `DASS_DEV_UPDATE`, and the confirmation dialog names that branch.
+
 ## Risks / Trade-offs
 
 - [Entrypoint executes `main`-branch code via `curl | sh` / `irm | iex`] →

@@ -180,8 +180,11 @@ docker build --build-arg DASS_RELEASE_VERSION=0.1.0 --target runtime -t dass-bac
     workflow remains unchanged; preview client assets can be built with
     `DASS_RELEASE_VERSION=0.2.0-rc.1 bun scripts/build-plugin.mjs` and signed
     with `scripts/package-client-update.mjs`.
-  - **Dev** tracks the official `main` branch. A build made from that branch in
-    an official checkout defaults to Dev; an explicit channel choice wins.
+  - **Dev** tracks the branch embedded at build time: the official `main`
+    branch for normal builds, or the selected branch (for example `dev`
+    from an installer `--branch dev` build known to origin). A build made
+    from that branch in an official checkout defaults to Dev; an explicit
+    channel choice wins.
     **Build update** asks for consent, then runs Git, Node and Bun in a temporary
     checkout of the advertised commit with its pinned submodules. Those tools
     must be on the client process's PATH. The source checkout is left untouched.

@@ -19,7 +19,10 @@ published. See the [release guide](releasing.md#changelog-and-release-notes).
   commands clone or self-update DASS into `~/Documents/alkalines-DASS`,
   check Bun/Git/Node prerequisites without installing them, build through
   the pinned adapter, and configure Equibop on Linux or inject Discord
-  Desktop on Windows. See the [plugin guide](plugin.md#one-command-installation).
+  Desktop on Windows. The branch defaults to `main` and `--branch <name>`
+  selects another; builds of branches known to origin embed that branch
+  for in-client Dev updates. See the
+  [plugin guide](plugin.md#one-command-installation).
 
 ### Pending / not released
 

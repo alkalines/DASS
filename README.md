@@ -29,7 +29,10 @@ updates that checkout to the latest `main`, builds the pinned Equicord
 bundle, and configures the matching client: Equibop on Linux, Discord
 Desktop on Windows. Re-running the same command updates the installed
 checkout itself and rebuilds; pass `--no-update` to build the existing
-checkout as-is instead. On Linux, options for the piped form go after
+checkout as-is instead. Use `--branch <name>` (for example `--branch dev`;
+in the downloaded PowerShell script, `-Branch dev`) to install a
+different branch instead of `main` — builds of branches known to origin
+embed that branch for in-client Dev updates. On Linux, options for the piped form go after
 `--` (for example `| sh -s -- --dry-run`); the Windows `irm | iex` form
 cannot take arguments, so download the script to pass options there.
 

@@ -116,6 +116,8 @@ Options:
   --target=<value>          auto | equibop | discord-desktop
                             (default auto: discord-desktop on Windows, equibop on
                             Linux; env DASS_INSTALL_TARGET)
+  --branch <name>           Branch to clone/update (default: main;
+                            env DASS_INSTALL_BRANCH)
   --update                  Direct runs only: fetch and fast-forward the checkout
                             (clone it first when absent) before building
   --no-update               Never fetch/pull; build the existing checkout as-is
@@ -125,6 +127,7 @@ Options:
 Environment:
   DASS_INSTALL_DIR          Default checkout directory when --dir is absent
   DASS_INSTALL_TARGET       Default target when --target is absent
+  DASS_INSTALL_BRANCH       Default branch when --branch is absent
   DASS_INSTALL_BOOTSTRAPPED Set by the entrypoints; the checkout was already
                             cloned/updated, so it is validated but not re-updated
 
@@ -137,6 +140,7 @@ export function parseInstallerArgs(argv) {
     const options = {
         dirFlag: undefined,
         targetFlag: undefined,
+        branchFlag: undefined,
         update: false,
         noUpdate: false,
         dryRun: false,
@@ -154,6 +158,10 @@ export function parseInstallerArgs(argv) {
             const value = inlineValue ?? args[++index];
             if (!value) throw new InstallerError("--target requires a value (auto, equibop, or discord-desktop).");
             options.targetFlag = value;
+        } else if (name === "--branch") {
+            const value = inlineValue ?? args[++index];
+            if (!value) throw new InstallerError("--branch requires a branch name.");
+            options.branchFlag = value;
         } else if (argument === "--update" && inlineValue === undefined) {
             options.update = true;
         } else if (argument === "--no-update" && inlineValue === undefined) {
@@ -209,6 +217,22 @@ export function resolveTarget({ targetFlag, env = process.env, platform = proces
     );
 }
 
+export function isValidBranchName(name) {
+    return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(String(name ?? ""))
+        && !String(name).includes("..")
+        && !String(name).includes("//")
+        && !String(name).endsWith("/")
+        && !String(name).endsWith(".");
+}
+
+export function resolveBranch({ branchFlag, env = process.env } = {}) {
+    const branch = branchFlag ?? env.DASS_INSTALL_BRANCH ?? "main";
+    if (!isValidBranchName(branch)) {
+        throw new InstallerError(`Invalid branch name "${branch}". Use a plain branch name such as main or dev.`);
+    }
+    return branch;
+}
+
 // ---------------------------------------------------------------------------
 // Checkout classification and update
 // ---------------------------------------------------------------------------
@@ -226,7 +250,7 @@ export function isDassRemoteUrl(url) {
  * Returns { action, reason } with action one of:
  * clone | fast-forward | current | update | use-as-is | refuse
  */
-export function classifyCheckout(facts, { noUpdate = false } = {}) {
+export function classifyCheckout(facts, { noUpdate = false, branch = "main" } = {}) {
     if (!facts.exists) {
         return noUpdate
             ? { action: "refuse", reason: "the install directory does not exist and --no-update requires an existing checkout" }
@@ -241,8 +265,8 @@ export function classifyCheckout(facts, { noUpdate = false } = {}) {
     if (noUpdate) {
         return { action: "use-as-is", reason: "using the existing checkout as-is (--no-update)" };
     }
-    if (facts.branch !== "main") {
-        return { action: "refuse", reason: facts.branch ? `the checkout is on branch "${facts.branch}" instead of main` : "the checkout is in detached HEAD state instead of main" };
+    if (facts.branch !== branch) {
+        return { action: "refuse", reason: facts.branch ? `the checkout is on branch "${facts.branch}" instead of ${branch}` : `the checkout is in detached HEAD state instead of ${branch}` };
     }
     if (facts.dirty) {
         return { action: "refuse", reason: "the checkout has uncommitted changes" };
@@ -250,19 +274,19 @@ export function classifyCheckout(facts, { noUpdate = false } = {}) {
     const { aheadOfOriginMain: ahead, behindOriginMain: behind } = facts;
     if (ahead !== null && ahead !== undefined && behind !== null && behind !== undefined) {
         if (ahead > 0 && behind > 0) {
-            return { action: "refuse", reason: "local main and origin/main have diverged" };
+            return { action: "refuse", reason: `local ${branch} and origin/${branch} have diverged` };
         }
         if (behind > 0) {
-            return { action: "fast-forward", reason: `clean DASS checkout on main is behind origin/main by ${behind} commit(s)` };
+            return { action: "fast-forward", reason: `clean DASS checkout on ${branch} is behind origin/${branch} by ${behind} commit(s)` };
         }
         return {
             action: "current",
             reason: ahead > 0
-                ? "local main is ahead of origin/main; there is nothing to fast-forward"
-                : "checkout is already at the latest known origin/main"
+                ? `local ${branch} is ahead of origin/${branch}; there is nothing to fast-forward`
+                : `checkout is already at the latest known origin/${branch}`
         };
     }
-    return { action: "update", reason: "relation to origin/main is not known without fetching" };
+    return { action: "update", reason: `relation to origin/${branch} is not known without fetching` };
 }
 
 function captureCommand(command, args, cwd) {
@@ -278,7 +302,7 @@ function runCheckedInstallerCommand(command, args, cwd, description) {
     return result;
 }
 
-export function collectCheckoutFacts(directory) {
+export function collectCheckoutFacts(directory, branch = "main") {
     const facts = {
         directory,
         exists: existsSync(directory),
@@ -301,8 +325,8 @@ export function collectCheckoutFacts(directory) {
     const status = captureCommand("git", ["-C", directory, "status", "--porcelain"], undefined);
     facts.dirty = status === null ? true : status.length > 0;
     facts.revision = captureCommand("git", ["-C", directory, "rev-parse", "HEAD"], undefined);
-    if (facts.revision && captureCommand("git", ["-C", directory, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], undefined) !== null) {
-        const counts = captureCommand("git", ["-C", directory, "rev-list", "--left-right", "--count", "HEAD...origin/main"], undefined);
+    if (facts.revision && captureCommand("git", ["-C", directory, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], undefined) !== null) {
+        const counts = captureCommand("git", ["-C", directory, "rev-list", "--left-right", "--count", `HEAD...origin/${branch}`], undefined);
         const match = /^(\d+)\s+(\d+)$/.exec(counts ?? "");
         if (match) {
             facts.aheadOfOriginMain = Number(match[1]);
@@ -325,7 +349,7 @@ function revisionOf(directory) {
  * Returns { outcome, previousRevision, newRevision } where outcome is one of
  * cloned | updated | current | use-as-is.
  */
-export function executeCheckoutPlan(directory, classification, { noUpdate = false } = {}) {
+export function executeCheckoutPlan(directory, classification, { noUpdate = false, branch = "main" } = {}) {
     if (classification.action === "refuse") {
         throw new InstallerError(
             `Refusing to touch ${directory}: ${classification.reason}.\n` +
@@ -333,7 +357,7 @@ export function executeCheckoutPlan(directory, classification, { noUpdate = fals
         );
     }
     if (classification.action === "clone") {
-        runCheckedInstallerCommand("git", ["clone", "--branch", "main", REPOSITORY_URL, directory], undefined, `Cloning DASS into ${directory}`);
+        runCheckedInstallerCommand("git", ["clone", "--branch", branch, REPOSITORY_URL, directory], undefined, `Cloning DASS (${branch}) into ${directory}`);
         refreshSubmodules(directory);
         return { outcome: "cloned", previousRevision: null, newRevision: revisionOf(directory) };
     }
@@ -347,15 +371,15 @@ export function executeCheckoutPlan(directory, classification, { noUpdate = fals
     }
     // fast-forward or update (relation to origin/main unknown until fetching)
     const previousRevision = revisionOf(directory);
-    const fetchResult = spawnSync("git", ["-C", directory, "fetch", "origin", "main"], { encoding: "utf8", stdio: "inherit" });
+    const fetchResult = spawnSync("git", ["-C", directory, "fetch", "origin", branch], { encoding: "utf8", stdio: "inherit" });
     if (fetchResult.error || fetchResult.status !== 0) {
         throw new InstallerError(
-            "Self-update failed: fetching the latest main did not succeed (for example, there is no network connection).\n" +
+            `Self-update failed: fetching the latest ${branch} did not succeed (for example, there is no network connection).\n` +
             "Nothing was built. Re-run with --no-update to proceed with the existing checkout as-is."
         );
     }
-    const updatedFacts = collectCheckoutFacts(directory);
-    const updatedClassification = classifyCheckout(updatedFacts, { noUpdate });
+    const updatedFacts = collectCheckoutFacts(directory, branch);
+    const updatedClassification = classifyCheckout(updatedFacts, { noUpdate, branch });
     if (updatedClassification.action === "refuse") {
         throw new InstallerError(
             `Refusing to touch ${directory}: ${updatedClassification.reason}.\n` +
@@ -369,7 +393,7 @@ export function executeCheckoutPlan(directory, classification, { noUpdate = fals
     if (updatedClassification.action !== "fast-forward") {
         throw new InstallerError(`Refusing to touch ${directory}: ${updatedClassification.reason}. Nothing was changed.`);
     }
-    runCheckedInstallerCommand("git", ["pull", "--ff-only", "origin", "main"], directory, "Fast-forwarding the checkout (git pull --ff-only)");
+    runCheckedInstallerCommand("git", ["pull", "--ff-only", "origin", branch], directory, "Fast-forwarding the checkout (git pull --ff-only)");
     refreshSubmodules(directory);
     return { outcome: "updated", previousRevision, newRevision: revisionOf(directory) };
 }
@@ -603,12 +627,12 @@ function describeRevisionOutcome(result) {
     return `using the existing checkout at revision ${shortRevision(result.newRevision)}`;
 }
 
-function planActionText(classification, { noUpdate, bootstrapped, updateRequested }) {
+function planActionText(classification, { noUpdate, bootstrapped, updateRequested, branch = "main" }) {
     if (classification.action === "refuse") return `refuse (nothing would be changed): ${classification.reason}`;
-    if (classification.action === "clone") return `clone ${REPOSITORY_URL} (main) into the install directory, refresh submodules, then build`;
-    if (classification.action === "fast-forward") return `fetch origin/main and fast-forward the clean checkout (${classification.reason}), refresh submodules, then build`;
+    if (classification.action === "clone") return `clone ${REPOSITORY_URL} (${branch}) into the install directory, refresh submodules, then build`;
+    if (classification.action === "fast-forward") return `fetch origin/${branch} and fast-forward the clean checkout (${classification.reason}), refresh submodules, then build`;
     if (classification.action === "current") return `report the checkout current (${classification.reason}), refresh submodules, then build`;
-    if (classification.action === "update") return "fetch origin/main, fast-forward if behind (or report current), refresh submodules, then build";
+    if (classification.action === "update") return `fetch origin/${branch}, fast-forward if behind (or report current), refresh submodules, then build`;
     if (bootstrapped) return `validate the checkout the entrypoint prepared and build it as-is (${classification.reason})`;
     if (noUpdate) return `skip fetch/pull and build the existing checkout as-is (${classification.reason})`;
     if (updateRequested) return `build the existing checkout as-is (${classification.reason})`;
@@ -714,6 +738,7 @@ export function main(argv = process.argv.slice(2), env = process.env, platform =
     }
     const installDirectory = resolveInstallDir({ dirFlag: options.dirFlag, env, platform });
     const target = resolveTarget({ targetFlag: options.targetFlag, env, platform });
+    const branch = resolveBranch({ branchFlag: options.branchFlag, env });
     const bootstrapped = env.DASS_INSTALL_BOOTSTRAPPED === "1";
     const updateRequested = options.update && !options.noUpdate;
     const noUpdate = options.noUpdate || bootstrapped;
@@ -723,20 +748,22 @@ export function main(argv = process.argv.slice(2), env = process.env, platform =
     console.log(`Install directory: ${installDirectory}`);
     const targetSource = options.targetFlag || env.DASS_INSTALL_TARGET ? "explicit" : platform === "win32" || platform === "linux" ? "platform default" : "default";
     console.log(`Target: ${target} (${targetSource})`);
+    const branchSource = options.branchFlag || env.DASS_INSTALL_BRANCH ? "explicit" : "default";
+    console.log(`Branch: ${branch} (${branchSource})`);
     if (bootstrapped) console.log(`Bootstrapped by the one-command entrypoint; the checkout was already cloned/updated (exactly-once update).`);
     if (explicitUpdateIgnored) console.log(`Note: --update is ignored because the entrypoint already updated the checkout (DASS_INSTALL_BOOTSTRAPPED=1).`);
 
     const prerequisites = checkPrerequisites(platform);
     console.log(`Prerequisites: Bun ${prerequisites.bunVersion} (>= ${MINIMUM_BUN_VERSION}), Git present, Node ${prerequisites.nodeVersion} (>= ${MINIMUM_NODE_MAJOR}).`);
 
-    const facts = collectCheckoutFacts(installDirectory);
-    const classification = classifyCheckout(facts, { noUpdate });
+    const facts = collectCheckoutFacts(installDirectory, branch);
+    const classification = classifyCheckout(facts, { noUpdate, branch });
     console.log(`Checkout: ${classification.reason}${facts.revision ? ` (HEAD ${shortRevision(facts.revision)})` : ""}` );
 
     if (options.dryRun) {
         console.log(`\nDry run — resolved plan (nothing on disk will be changed):`);
         console.log(`  1. Prerequisites: Bun ${prerequisites.bunVersion}, Git present, Node ${prerequisites.nodeVersion}.`);
-        console.log(`  2. Checkout: ${planActionText(classification, { noUpdate, bootstrapped, updateRequested })}`);
+        console.log(`  2. Checkout: ${planActionText(classification, { noUpdate, bootstrapped, updateRequested, branch })}`);
         if (classification.action !== "refuse") {
             console.log(`  3. Build: run bun scripts/build-plugin.mjs in ${installDirectory} and verify`);
             console.log(`     ${join(installDirectory, "build", "Equicord", "dist", "desktop", DESKTOP_ENTRY_POINT)} and`);
@@ -751,7 +778,7 @@ export function main(argv = process.argv.slice(2), env = process.env, platform =
         return classification.action === "refuse" ? 1 : 0;
     }
 
-    const checkoutResult = executeCheckoutPlan(installDirectory, classification, { noUpdate });
+    const checkoutResult = executeCheckoutPlan(installDirectory, classification, { noUpdate, branch });
     const revisionOutcome = describeRevisionOutcome(checkoutResult);
     console.log(`Checkout outcome: ${revisionOutcome}.`);
 

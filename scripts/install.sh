@@ -12,8 +12,9 @@
 # What this bootstrap does, before any build starts:
 #   1. Checks Bun (>= 1.3.0), Git, and Node (>= 22). It never installs them.
 #   2. Clones https://github.com/alkalines/DASS.git into the install
-#      directory when absent, or fast-forwards an existing clean `main`
-#      checkout (fetch + pull --ff-only + submodule refresh), so re-running
+#      directory when absent, or fast-forwards an existing clean checkout
+#      of the selected branch (default `main`; --branch <name>) (fetch +
+#      pull --ff-only + submodule refresh), so re-running
 #      this command updates the installed checkout — and this installer —
 #      itself. A directory that cannot be updated safely is left untouched.
 #   3. Hands off to `bun <checkout>/scripts/install.mjs` from the updated
@@ -52,6 +53,8 @@ Options:
                      env DASS_INSTALL_DIR overrides the default)
   --target=<value>   auto | equibop | discord-desktop (default: equibop on
                      Linux; env DASS_INSTALL_TARGET). Forwarded to install.mjs.
+  --branch <name>    Branch to clone/update (default: main; env
+                     DASS_INSTALL_BRANCH).
   --no-update        Do not fetch/pull; build the existing checkout as-is.
                      Requires an existing checkout.
   --dry-run          Print the resolved plan and change nothing on disk.
@@ -70,6 +73,7 @@ fi
 
 INSTALL_DIR_FLAG=""
 TARGET_FLAG=""
+BRANCH_FLAG=""
 NO_UPDATE=0
 DRY_RUN=0
 EXPECT_VALUE_FOR=""
@@ -79,6 +83,7 @@ for argument in "$@"; do
         case "$EXPECT_VALUE_FOR" in
             --dir) INSTALL_DIR_FLAG="$argument" ;;
             --target) TARGET_FLAG="$argument" ;;
+            --branch) BRANCH_FLAG="$argument" ;;
         esac
         EXPECT_VALUE_FOR=""
         continue
@@ -88,6 +93,8 @@ for argument in "$@"; do
         --dir=*) INSTALL_DIR_FLAG="${argument#--dir=}" ;;
         --target) EXPECT_VALUE_FOR="--target" ;;
         --target=*) TARGET_FLAG="${argument#--target=}" ;;
+        --branch) EXPECT_VALUE_FOR="--branch" ;;
+        --branch=*) BRANCH_FLAG="${argument#--branch=}" ;;
         --update)
             printf 'install.sh: --update is implied by the one-command entrypoint; use --no-update to opt out.\n' >&2
             ;;
@@ -170,6 +177,23 @@ case "$INSTALL_DIR" in
 esac
 printf 'Install directory: %s\n' "$INSTALL_DIR"
 
+if [ -n "$BRANCH_FLAG" ]; then
+    BRANCH="$BRANCH_FLAG"
+elif [ -n "${DASS_INSTALL_BRANCH:-}" ]; then
+    BRANCH="$DASS_INSTALL_BRANCH"
+else
+    BRANCH="main"
+fi
+case "$BRANCH" in
+    ''|-|-*|*..*|*//*|*/|*.)
+        fail "invalid branch name: $BRANCH (expected a plain name such as main or dev)"
+        ;;
+    *[!A-Za-z0-9._/-]*)
+        fail "invalid branch name: $BRANCH (expected a plain name such as main or dev)"
+        ;;
+esac
+printf 'Branch: %s\n' "$BRANCH"
+
 # --- Checkout classification (mirrors scripts/install.mjs) ------------------
 
 CLASSIFY_ACTION=""
@@ -226,12 +250,12 @@ classify_checkout() {
         return
     fi
     BRANCH_NAME="$(git -C "$INSTALL_DIR" branch --show-current 2>/dev/null || true)"
-    if [ "$BRANCH_NAME" != "main" ]; then
+    if [ "$BRANCH_NAME" != "$BRANCH" ]; then
         CLASSIFY_ACTION="refuse"
         if [ -n "$BRANCH_NAME" ]; then
-            CLASSIFY_REASON="the checkout is on branch \"$BRANCH_NAME\" instead of main"
+            CLASSIFY_REASON="the checkout is on branch \"$BRANCH_NAME\" instead of $BRANCH"
         else
-            CLASSIFY_REASON="the checkout is in detached HEAD state instead of main"
+            CLASSIFY_REASON="the checkout is in detached HEAD state instead of $BRANCH"
         fi
         return
     fi
@@ -240,24 +264,24 @@ classify_checkout() {
         CLASSIFY_REASON="the checkout has uncommitted changes"
         return
     fi
-    if git -C "$INSTALL_DIR" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null 2>&1; then
-        ORIGIN_MAIN="$(git -C "$INSTALL_DIR" rev-parse origin/main 2>/dev/null || true)"
-        if [ "$CHECKOUT_REVISION" = "$ORIGIN_MAIN" ]; then
+    if git -C "$INSTALL_DIR" rev-parse --verify --quiet "refs/remotes/origin/$BRANCH" >/dev/null 2>&1; then
+        ORIGIN_BRANCH="$(git -C "$INSTALL_DIR" rev-parse "origin/$BRANCH" 2>/dev/null || true)"
+        if [ "$CHECKOUT_REVISION" = "$ORIGIN_BRANCH" ]; then
             CLASSIFY_ACTION="current"
-            CLASSIFY_REASON="checkout is already at the latest known origin/main"
-        elif git -C "$INSTALL_DIR" merge-base --is-ancestor "$CHECKOUT_REVISION" origin/main 2>/dev/null; then
+            CLASSIFY_REASON="checkout is already at the latest known origin/$BRANCH"
+        elif git -C "$INSTALL_DIR" merge-base --is-ancestor "$CHECKOUT_REVISION" "origin/$BRANCH" 2>/dev/null; then
             CLASSIFY_ACTION="fast-forward"
-            CLASSIFY_REASON="clean DASS checkout on main is behind origin/main"
-        elif git -C "$INSTALL_DIR" merge-base --is-ancestor origin/main "$CHECKOUT_REVISION" 2>/dev/null; then
+            CLASSIFY_REASON="clean DASS checkout on $BRANCH is behind origin/$BRANCH"
+        elif git -C "$INSTALL_DIR" merge-base --is-ancestor "origin/$BRANCH" "$CHECKOUT_REVISION" 2>/dev/null; then
             CLASSIFY_ACTION="current"
-            CLASSIFY_REASON="local main is ahead of origin/main; there is nothing to fast-forward"
+            CLASSIFY_REASON="local $BRANCH is ahead of origin/$BRANCH; there is nothing to fast-forward"
         else
             CLASSIFY_ACTION="refuse"
-            CLASSIFY_REASON="local main and origin/main have diverged"
+            CLASSIFY_REASON="local $BRANCH and origin/$BRANCH have diverged"
         fi
     else
         CLASSIFY_ACTION="update"
-        CLASSIFY_REASON="relation to origin/main is not known without fetching"
+        CLASSIFY_REASON="relation to origin/$BRANCH is not known without fetching"
     fi
 }
 
@@ -278,7 +302,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     printf '  Prerequisites: Bun %s, Git present, Node %s.\n' "$BUN_VERSION" "$NODE_VERSION"
     case "$CLASSIFY_ACTION" in
         clone)
-            printf '  Checkout: clone %s (main) into %s, refresh submodules, then hand off to scripts/install.mjs from that checkout.\n' "$REPOSITORY_URL" "$INSTALL_DIR"
+            printf '  Checkout: clone %s (%s) into %s, refresh submodules, then hand off to scripts/install.mjs from that checkout.\n' "$REPOSITORY_URL" "$BRANCH" "$INSTALL_DIR"
             ;;
         fast-forward)
             printf '  Checkout: fetch origin/main and fast-forward the clean checkout in %s (%s), refresh submodules, then hand off to scripts/install.mjs.\n' "$INSTALL_DIR" "$CLASSIFY_REASON"
@@ -306,7 +330,7 @@ fi
 
 case "$CLASSIFY_ACTION" in
     clone)
-        git clone --branch main "$REPOSITORY_URL" "$INSTALL_DIR" || fail "cloning $REPOSITORY_URL into $INSTALL_DIR failed."
+        git clone --branch "$BRANCH" "$REPOSITORY_URL" "$INSTALL_DIR" || fail "cloning $REPOSITORY_URL ($BRANCH) into $INSTALL_DIR failed."
         refresh_submodules
         printf 'Cloned DASS into %s at revision %s.\n' "$INSTALL_DIR" "$(git -C "$INSTALL_DIR" rev-parse HEAD)"
         ;;
@@ -319,7 +343,7 @@ case "$CLASSIFY_ACTION" in
         ;;
     fast-forward|update)
         PREVIOUS_REVISION="$CHECKOUT_REVISION"
-        if ! git -C "$INSTALL_DIR" fetch origin main; then
+        if ! git -C "$INSTALL_DIR" fetch origin "$BRANCH"; then
             fail "self-update failed: fetching the latest main did not succeed (for example, there is no network connection). Nothing was built. Re-run with --no-update to proceed with the existing checkout as-is."
         fi
         classify_checkout
@@ -329,7 +353,7 @@ case "$CLASSIFY_ACTION" in
                 printf 'Checkout in %s is already up to date at revision %s.\n' "$INSTALL_DIR" "$(git -C "$INSTALL_DIR" rev-parse HEAD)"
                 ;;
             fast-forward)
-                git -C "$INSTALL_DIR" pull --ff-only origin main || fail "fast-forwarding $INSTALL_DIR failed; local main and origin/main may have diverged. Nothing was merged. Resolve this, or re-run with --no-update to build the existing checkout as-is."
+                git -C "$INSTALL_DIR" pull --ff-only origin "$BRANCH" || fail "fast-forwarding $INSTALL_DIR failed; local $BRANCH and origin/$BRANCH may have diverged. Nothing was merged. Resolve this, or re-run with --no-update to build the existing checkout as-is."
                 refresh_submodules
                 printf 'Updated %s: %s -> %s.\n' "$INSTALL_DIR" "$PREVIOUS_REVISION" "$(git -C "$INSTALL_DIR" rev-parse HEAD)"
                 ;;
