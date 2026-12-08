@@ -54,12 +54,24 @@ export function readRuntimeConfig(env: EnvLike = process.env): RuntimeWebConfig 
   const backendUrl = parseBackendUrl(env.DASS_BACKEND_URL);
   const signalingUrl =
     normalizeSignalingUrl(env.DASS_SIGNALING_URL) ?? normalizeSignalingUrl(env.DASS_PUBLIC_SIGNALING_URL);
-  return { backendUrl, signalingUrl, backendConfigured: backendUrl !== undefined };
+  const stunUrl = normalizeStunUrl(env.DASS_WEB_STUN_URL);
+  return { backendUrl, signalingUrl, stunUrl, backendConfigured: backendUrl !== undefined };
+}
+
+function normalizeStunUrl(value: string | undefined): string | undefined {
+  const url = value?.trim();
+  if (!url || !/^stun:(?:\[[a-f\d:.]+\]|[a-z\d.-]+)(?::\d{1,5})?$/i.test(url)) return undefined;
+  try {
+    return new URL(`http://${url.slice(5)}`).hostname ? url : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function publicRuntimeConfig(config: RuntimeWebConfig): PublicRuntimeConfig {
   return {
     signalingUrl: config.signalingUrl ?? null,
+    ...(config.stunUrl && { stunUrl: config.stunUrl }),
     backendConfigured: config.backendConfigured,
   };
 }

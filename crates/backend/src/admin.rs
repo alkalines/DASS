@@ -8,12 +8,13 @@ use crate::{
     },
     database::{ADMINISTRATOR_COMMIT_ERROR, Database, Settings},
     signaling::SignalingState,
+    web_session::{COOKIE, COOKIE_AGE_SECONDS},
 };
 use argon2::{Argon2, PasswordVerifier};
 use axum::{
     Json, Router,
     extract::{Extension, Path, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -173,7 +174,162 @@ pub fn router(state: AdminState) -> Router {
         )
         .route("/admin/api/streams/{publisher_id}/stop", post(stop_stream))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate))
+        .route(
+            "/web/api/session",
+            post(remember_login).put(resume_login).delete(forget_login),
+        )
         .with_state(state)
+}
+
+fn web_request_allowed(headers: &HeaderMap) -> bool {
+    headers.get("x-dass-web").is_some_and(|value| value == "1")
+        && headers
+            .get("sec-fetch-site")
+            .is_none_or(|site| site == "same-origin")
+}
+
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    let mut cookies = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|entry| entry.trim().split_once('='))
+        .filter(|(name, _)| *name == COOKIE)
+        .map(|(_, token)| token);
+    let token = cookies.next()?;
+    (token.len() == 64 && cookies.next().is_none()).then_some(token)
+}
+
+fn web_response(response: impl IntoResponse, cookie: Option<(&str, u64)>) -> Response {
+    let mut response = response.into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    if let Some((value, lifetime)) = cookie
+        && let Ok(header_value) = format!(
+            "{COOKIE}={value}; Path=/web/api/session; Max-Age={lifetime}; HttpOnly; Secure; SameSite=Strict"
+        )
+        .parse()
+    {
+        response.headers_mut().insert(header::SET_COOKIE, header_value);
+    }
+    response
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebLogin {
+    username: String,
+    password: String,
+}
+
+async fn remember_login(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Json(login): Json<WebLogin>,
+) -> Response {
+    if !web_request_allowed(&headers) {
+        return web_response(StatusCode::FORBIDDEN, None);
+    }
+    if !valid_identifier(&login.username) || login.password.is_empty() || login.password.len() > 512
+    {
+        return web_response(StatusCode::UNAUTHORIZED, None);
+    }
+    if let Err(status) = admit_admin_verification(&state) {
+        return web_response(status, None);
+    }
+    let Ok(permit) = state.workers.clone().try_acquire_owned() else {
+        return web_response(StatusCode::SERVICE_UNAVAILABLE, None);
+    };
+    // Hold the same scope as admin reads while verifying and issuing the session.
+    let access = state.access.clone().read_owned().await;
+    let previous = session_cookie(&headers).map(str::to_owned);
+    let result = tokio::task::spawn_blocking(move || -> Result<Response, &'static str> {
+        let _permit = permit;
+        let _access = access;
+        let database = Database::existing(state.path)?;
+        let Some((hash, is_admin, setup)) = database.web_account(&login.username)? else {
+            return Ok(web_response(StatusCode::UNAUTHORIZED, None));
+        };
+        if !password_matches(&login.password, &hash)? {
+            return Ok(web_response(StatusCode::UNAUTHORIZED, None));
+        }
+        if setup {
+            return Ok(web_response(StatusCode::CONFLICT, None));
+        }
+        if let Some(previous) = previous {
+            state.signaling.web_sessions.revoke(&previous);
+        }
+        let (cookie, token) = state
+            .signaling
+            .web_sessions
+            .create(login.username.clone(), hash)?;
+        let account = serde_json::json!({
+            "username": login.username,
+            "is_admin": is_admin,
+            "token": token,
+        });
+        Ok(web_response(
+            Json(account),
+            Some((&cookie, COOKIE_AGE_SECONDS)),
+        ))
+    })
+    .await;
+    match result {
+        Ok(Ok(response)) => response,
+        _ => web_response(StatusCode::SERVICE_UNAVAILABLE, None),
+    }
+}
+
+async fn resume_login(State(state): State<AdminState>, headers: HeaderMap) -> Response {
+    if !web_request_allowed(&headers) {
+        return web_response(StatusCode::FORBIDDEN, None);
+    }
+    let Some(cookie) = session_cookie(&headers) else {
+        return web_response(StatusCode::UNAUTHORIZED, None);
+    };
+    let Some((grant, token)) = state.signaling.web_sessions.resume(cookie) else {
+        return web_response(StatusCode::UNAUTHORIZED, Some(("", 0)));
+    };
+    let Ok(permit) = state.workers.clone().try_acquire_owned() else {
+        return web_response(StatusCode::SERVICE_UNAVAILABLE, None);
+    };
+    let access = state.access.clone().read_owned().await;
+    let username = grant.username.clone();
+    let path = state.path.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let _access = access;
+        Database::existing(path)?.web_account(&username)
+    })
+    .await;
+    match result {
+        Ok(Ok(Some((hash, is_admin, false)))) if hash == grant.password_hash => {
+            let account = serde_json::json!({
+                "username": grant.username,
+                "is_admin": is_admin,
+                "token": token,
+            });
+            web_response(Json(account), None)
+        }
+        Ok(Ok(_)) => {
+            state.signaling.web_sessions.revoke(cookie);
+            web_response(StatusCode::UNAUTHORIZED, Some(("", 0)))
+        }
+        _ => web_response(StatusCode::SERVICE_UNAVAILABLE, None),
+    }
+}
+
+async fn forget_login(State(state): State<AdminState>, headers: HeaderMap) -> Response {
+    if !web_request_allowed(&headers) {
+        return web_response(StatusCode::FORBIDDEN, None);
+    }
+    if let Some(cookie) = session_cookie(&headers) {
+        state.signaling.web_sessions.revoke(cookie);
+    }
+    web_response(StatusCode::NO_CONTENT, Some(("", 0)))
 }
 
 async fn logs() -> Json<serde_json::Value> {
@@ -267,6 +423,28 @@ struct AdminIdentity {
     write_access: Option<Arc<OwnedRwLockWriteGuard<()>>>,
 }
 
+fn admit_admin_verification(state: &AdminState) -> Result<(), StatusCode> {
+    let mut rate = state
+        .rate
+        .lock()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if rate.0.elapsed() >= Duration::from_secs(1) {
+        *rate = (Instant::now(), 0);
+    }
+    if rate.1 >= 8 {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    rate.1 += 1;
+    Ok(())
+}
+
+fn password_matches(password: &str, password_hash: &str) -> Result<bool, &'static str> {
+    let hash = validated_hash(password_hash)?;
+    Ok(Argon2::default()
+        .verify_password(password.as_bytes(), &hash)
+        .is_ok())
+}
+
 async fn authenticate_inner(state: AdminState, mut request: Request, next: Next) -> Response {
     // Custom non-simple header + JSON writes require a same-origin JS request.
     // No admin CORS/preflight grants; Basic browser credentials alone cannot CSRF.
@@ -296,25 +474,20 @@ async fn authenticate_inner(state: AdminState, mut request: Request, next: Next)
     {
         return challenge();
     }
-    let credentials = request
+    let authorization = request
         .headers()
         .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(basic_credentials);
-    let Some((username, password)) = credentials else {
+        .and_then(|value| value.to_str().ok());
+    let Some(authorization) = authorization else {
         return challenge();
     };
-    {
-        let Ok(mut rate) = state.rate.lock() else {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        };
-        if rate.0.elapsed() >= Duration::from_secs(1) {
-            *rate = (Instant::now(), 0);
-        }
-        if rate.1 >= 8 {
-            return StatusCode::TOO_MANY_REQUESTS.into_response();
-        }
-        rate.1 += 1;
+    let basic = basic_credentials(authorization);
+    let bearer = authorization.strip_prefix("Bearer ").map(str::to_owned);
+    if basic.is_none() && bearer.is_none() {
+        return challenge();
+    }
+    if let Err(status) = admit_admin_verification(&state) {
+        return status.into_response();
     }
     // Keep the authorization check and handler in the same read/write scope.
     // A role change cannot race another request into acting on an old grant.
@@ -330,20 +503,28 @@ async fn authenticate_inner(state: AdminState, mut request: Request, next: Next)
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let path = state.path.clone();
+    let sessions = state.signaling.web_sessions.clone();
     let verification_write_access = write_access.clone();
     let verified =
         tokio::task::spawn_blocking(move || -> Result<Option<AdminIdentity>, &'static str> {
             let _permit = permit;
             let database = Database::existing(path)?;
+            let (username, password, web_hash) = if let Some((username, password)) = basic {
+                (username, Some(password), None)
+            } else if let Some(grant) = bearer.and_then(|token| sessions.authorize(&token)) {
+                (grant.username, None, Some(grant.password_hash))
+            } else {
+                return Ok(None);
+            };
             let Some((password_hash, must_change_password)) = database.administrator(&username)?
             else {
                 return Ok(None);
             };
-            let hash = validated_hash(&password_hash)?;
-            if Argon2::default()
-                .verify_password(password.as_bytes(), &hash)
-                .is_err()
-            {
+            let authenticated = match password {
+                Some(password) => password_matches(&password, &password_hash)?,
+                None => !must_change_password && web_hash.as_ref() == Some(&password_hash),
+            };
+            if !authenticated {
                 return Ok(None);
             }
             // A credential removed/reset during verification cannot authorize this request.
@@ -1386,5 +1567,55 @@ mod tests {
                 "{method} {path}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn remembered_login_issues_a_scoped_cookie_and_logout_revokes_its_access() {
+        let (_directory, state, _receiver) = fixture();
+        let app = router(state);
+        let login = axum::http::Request::builder()
+            .uri("/web/api/session")
+            .method("POST")
+            .header("x-dass-web", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"username":"admin","password":"a long admin password"}"#,
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(login).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.contains("Path=/web/api/session"));
+        assert!(cookie.contains("HttpOnly; Secure; SameSite=Strict"));
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        let body = to_bytes(response.into_body(), 2048).await.unwrap();
+        let account: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let bearer = format!("Bearer {}", account["token"].as_str().unwrap());
+        let request_admin = || {
+            axum::http::Request::builder()
+                .uri("/admin/api/version")
+                .header(header::AUTHORIZATION, bearer.as_str())
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(
+            app.clone().oneshot(request_admin()).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let logout = axum::http::Request::builder()
+            .uri("/web/api/session")
+            .method("DELETE")
+            .header("x-dass-web", "1")
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(logout).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            app.oneshot(request_admin()).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 }

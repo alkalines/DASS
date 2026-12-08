@@ -1,8 +1,12 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AdminError, AdminLoading, AdminPageCard, useAdminResource } from "@/components/adminShared";
-import { listUsers, removeUser, saveUser } from "@/client/adminApi";
+import {
+  getAdministrators, listUsers, removeAdministrator, removeUser, saveAdministrator, saveUser,
+  validateAdminPassword, type AdminAdministrator, type AdminUser,
+} from "@/client/adminApi";
 import { useWebSession } from "@/client/webSession";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,63 +16,107 @@ export const Route = createFileRoute("/admin/users")({
   component: AdminUsersPage,
 });
 
+type UserRow = (AdminUser & { role: "user" }) | (AdminAdministrator & { role: "administrator" });
+
 function AdminUsersPage() {
-  const { adminFetch } = useWebSession();
-  const loader = useCallback(() => listUsers(adminFetch), [adminFetch]);
+  const { account, adminFetch, signOut } = useWebSession();
+  const loader = useCallback(async () => {
+    const [users, { administrators }] = await Promise.all([listUsers(adminFetch), getAdministrators(adminFetch)]);
+    const accounts = new Map<string, UserRow>();
+    for (const user of users) accounts.set(user.username, { ...user, role: "user" });
+    for (const admin of administrators) accounts.set(admin.username, { ...admin, role: "administrator" });
+    return [...accounts.values()].sort((a, b) => a.username.localeCompare(b.username));
+  }, [adminFetch]);
   const { data, error, loading, reload } = useAdminResource(loader);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [editing, setEditing] = useState<string | undefined>(undefined);
+  const [editing, setEditing] = useState<UserRow>();
+  const [role, setRole] = useState<UserRow["role"]>("user");
+  const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+
+  function resetForm() {
+    setEditing(undefined);
+    setUsername("");
+    setPassword("");
+    setDisplayName("");
+    setRole("user");
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setFormError(undefined);
     setNotice(undefined);
+    const name = username.trim();
+    if (role === "administrator") {
+      const validation = validateAdminPassword(password);
+      if (validation) {
+        setFormError(new Error(validation));
+        return;
+      }
+    }
+    setSaving(true);
     try {
-      await saveUser(username.trim(), {
-        password: password ? password : null,
-        display_name: displayName.trim() ? displayName.trim() : null,
-      }, adminFetch);
-      setPassword("");
-      setEditing(undefined);
-      setNotice("User saved. Existing sessions disconnected.");
+      if (role === "administrator") {
+        await saveAdministrator(name, password, adminFetch);
+        if (name === account?.username) {
+          signOut("Password changed. Sign in with your new password.");
+          return;
+        }
+      } else {
+        await saveUser(name, {
+          password: password || null,
+          display_name: displayName.trim() || null,
+        }, adminFetch);
+      }
+      resetForm();
+      setNotice("Account saved.");
       await reload();
     } catch (caught) {
       setFormError(caught);
+    } finally {
+      setSaving(false);
     }
   }
 
-  function startEdit(name: string) {
-    const user = data?.find((entry) => entry.username === name);
-    setEditing(name);
-    setUsername(name);
-    setDisplayName(user?.display_name ?? "");
+  function startEdit(user: UserRow) {
+    setEditing(user);
+    setUsername(user.username);
+    setRole(user.role);
+    setDisplayName(user.role === "user" ? user.display_name ?? "" : "");
     setPassword("");
     setFormError(undefined);
   }
 
-  async function onRemove(name: string) {
+  async function onRemove(user: UserRow) {
     setFormError(undefined);
     setNotice(undefined);
+    setSaving(true);
     try {
-      await removeUser(name, adminFetch);
-      setNotice("User removed. Existing sessions disconnected.");
-      if (editing === name) {
-        setEditing(undefined);
-        setUsername("");
-        setDisplayName("");
+      if (user.role === "administrator") {
+        await removeAdministrator(user.username, adminFetch);
+        if (user.username === account?.username) {
+          signOut("Administrator access removed. Sign in again.");
+          return;
+        }
+        setNotice(user.must_change_password ? "Unfinished setup account removed." : "Administrator access removed.");
+      } else {
+        await removeUser(user.username, adminFetch);
+        setNotice("User removed.");
       }
+      if (editing?.username === user.username) resetForm();
       await reload();
     } catch (caught) {
       setFormError(caught);
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <AdminPageCard title="Users" description="DASS client accounts. Passwords are never shown; saving a user disconnects their existing sessions.">
+    <AdminPageCard title="Users" description="Manage DASS accounts and administrator access in one place.">
       <div className="space-y-4">
         {loading && !data ? <AdminLoading /> : null}
         <AdminError error={error} />
@@ -80,21 +128,30 @@ function AdminUsersPage() {
               <TableRow>
                 <TableHead>Username</TableHead>
                 <TableHead>Display name</TableHead>
+                <TableHead>Role</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {[...data].sort((a, b) => a.username.localeCompare(b.username)).map((user) => (
+              {data.map((user) => (
                 <TableRow key={user.username}>
                   <TableCell>{user.username}</TableCell>
-                  <TableCell>{user.display_name ?? "—"}</TableCell>
+                  <TableCell>{user.role === "user" ? user.display_name ?? "—" : "—"}</TableCell>
+                  <TableCell>
+                    <Badge variant={user.role === "administrator" ? "default" : "secondary"}>
+                      {user.role === "administrator" ? "Administrator" : "User"}
+                    </Badge>
+                    {user.role === "administrator" && user.must_change_password ? (
+                      <span className="block text-xs text-muted-foreground">Password setup required</span>
+                    ) : null}
+                  </TableCell>
                   <TableCell>
                     <span className="flex gap-2">
-                      <Button type="button" size="sm" variant="outline" onClick={() => startEdit(user.username)}>
-                        Edit
+                      <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => startEdit(user)}>
+                        {user.role === "administrator" ? "Reset password" : "Edit"}
                       </Button>
-                      <Button type="button" size="sm" variant="destructive" onClick={() => void onRemove(user.username)}>
-                        Remove
+                      <Button type="button" size="sm" variant="destructive" disabled={saving} onClick={() => void onRemove(user)}>
+                        {user.role === "administrator" ? "Revoke admin access" : "Remove user"}
                       </Button>
                     </span>
                   </TableCell>
@@ -102,7 +159,7 @@ function AdminUsersPage() {
               ))}
               {data.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={3}>No users yet.</TableCell>
+                  <TableCell colSpan={4}>No users yet.</TableCell>
                 </TableRow>
               ) : null}
             </TableBody>
@@ -114,31 +171,43 @@ function AdminUsersPage() {
             <Input id="user-username" value={username} onChange={(e) => setUsername(e.target.value)} required disabled={Boolean(editing)} autoComplete="off" />
           </div>
           <div className="grid gap-1">
-            <Label htmlFor="user-password">{editing ? "New password (blank keeps current)" : "Password"}</Label>
-            <Input id="user-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+            <Label htmlFor="user-role">Role</Label>
+            <select
+              id="user-role"
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+              value={role}
+              disabled={editing?.role === "administrator"}
+              onChange={(event) => setRole(event.target.value === "administrator" ? "administrator" : "user")}
+            >
+              <option value="user">User</option>
+              <option value="administrator">Administrator</option>
+            </select>
           </div>
           <div className="grid gap-1">
-            <Label htmlFor="user-display-name">Display name</Label>
-            <Input id="user-display-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} autoComplete="off" />
+            <Label htmlFor="user-password">{editing && role === "user" ? "New password (blank keeps current)" : "Password"}</Label>
+            <Input id="user-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required={!editing || role === "administrator"} />
           </div>
+          {role === "user" ? (
+            <div className="grid gap-1">
+              <Label htmlFor="user-display-name">Display name</Label>
+              <Input id="user-display-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} autoComplete="off" />
+            </div>
+          ) : null}
           <div className="flex gap-2">
-            <Button type="submit">{editing ? "Save user" : "Create user"}</Button>
+            <Button type="submit" disabled={saving}>{editing ? "Save account" : "Create account"}</Button>
             {editing ? (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => {
-                  setEditing(undefined);
-                  setUsername("");
-                  setDisplayName("");
-                  setPassword("");
-                }}
+                onClick={resetForm}
               >
                 Cancel edit
               </Button>
             ) : null}
           </div>
-          <p className="text-xs text-muted-foreground">Backend errors are shown exactly as returned. New users need a password of 12–512 UTF-8 bytes.</p>
+          <p className="text-xs text-muted-foreground">
+            Granting administrator access requires a new password. Revoking it keeps a regular user account unless setup was unfinished.
+          </p>
         </form>
       </div>
     </AdminPageCard>

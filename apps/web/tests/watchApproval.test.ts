@@ -111,11 +111,17 @@ describe("browser watch session with a fake peer", () => {
     const stream = await watch.watch({
       roomId: "general",
       publisherId: "publisher-session",
-      dependencies: { preparePeer: async () => peer as unknown as SpikePeer },
+      dependencies: {
+        preparePeer: async ({ signal, e2ee }) => {
+          signal.throwIfAborted();
+          expect(e2ee).toBe(true);
+          return peer as unknown as SpikePeer;
+        },
+      },
     });
     expect(stream.getVideoTracks()).toHaveLength(1);
     expect((await store.readPeer("publisher/studio"))?.key).toBe(publisher.publicKey);
-    await watch.stop();
+    watch.stop();
   });
 
   test("deny -> watch rejects, no stream, peer closed", async () => {
@@ -139,6 +145,34 @@ describe("browser watch session with a fake peer", () => {
     ).rejects.toThrow();
     expect(await store.readPeer("publisher/")).toBeUndefined();
     expect(watch.active).toBe(false);
+  });
+
+  test("stopping during peer preparation never opens a viewer signaling session", async () => {
+    const store = new BrowserIdentityStore(new MemoryBackend());
+    const browserSession = {
+      connectFresh: async () => {
+        throw new Error("unexpected viewer signaling");
+      },
+    };
+    const { promise: preparing, resolve: started } = Promise.withResolvers<void>();
+    const { promise: preparedPeer, resolve: finish } = Promise.withResolvers<SpikePeer>();
+    let closed = false;
+    const watch = new BrowserWatchSession(browserSession as never, "wss://dass.example/v1/ws", store);
+    const pending = watch.watch({
+      roomId: "general",
+      publisherId: "publisher-session",
+      dependencies: {
+        preparePeer: () => {
+          started();
+          return preparedPeer;
+        },
+      },
+    });
+    await preparing;
+    watch.stop();
+    finish({ close: () => { closed = true; } } as unknown as SpikePeer);
+    await expect(pending).rejects.toHaveProperty("name", "AbortError");
+    expect(closed).toBe(true);
   });
 });
 

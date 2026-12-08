@@ -32,15 +32,14 @@ when the backend address is missing or unreachable.
 
 ### Requirement: Administrator interface reaches parity with the embedded panel
 
-The administrator interface SHALL provide the existing `/admin`,
-`/admin/users`, `/admin/rooms`, `/admin/streams`, `/admin/logs`,
-`/admin/settings`, and `/admin/administrators` pages with the embedded
-panel's capabilities. It SHALL NOT grant media access: administrator
-credentials never reveal stream content.
+The administrator interface SHALL retain the embedded panel's capabilities
+without granting media access. `/admin/users` SHALL manage both User and
+Administrator roles in one view. `/admin/administrators` SHALL be reserved
+for initial password setup and redirect to Users after setup.
 
 #### Scenario: Administrator manages users and settings
 
-- **WHEN** an authenticated administrator opens Users, Settings, or Administrators
+- **WHEN** an authenticated administrator opens Users or Settings, or completes initial password setup
 - **THEN** they can create/edit/remove users and administrators, see saved versus running settings with restart-required state, and perform the forced initial-password change exactly as the embedded panel allowed
 
 #### Scenario: Administrator stops a stream without watching it
@@ -50,12 +49,12 @@ credentials never reveal stream content.
 
 ### Requirement: Administrator authentication stays in the Rust backend
 
-Administrator sign-in SHALL remain the Rust backend's HTTP Basic auth. The
-web server SHALL proxy `/admin/api/*` to the configured internal Rust
-address, forwarding `Authorization` verbatim without logging or storing
-credentials, preserving backend challenges, redirects, and `no-store`
-headers. The browser SHALL use one DASS sign-in form, keep admin credentials
-in tab memory, and send them only to the same-origin admin API.
+Rust SHALL verify HTTP Basic credentials or short-lived web access tokens and
+check the current administrator role for every admin request. The web server
+SHALL forward `Authorization` on `/admin/api/*` without logging or storing it,
+preserving backend challenges and `no-store`. The browser SHALL keep admin
+credentials in tab memory and send them only to the same-origin admin API.
+Only the dedicated web session endpoint SHALL relay Rust's remembered-session cookie.
 
 #### Scenario: Unauthenticated admin request is challenged by Rust
 

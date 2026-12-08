@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { forwardAdminApi } from "../src/server/proxy";
+import { forwardAdminApi, forwardWebSession } from "../src/server/proxy";
 import type { RuntimeWebConfig } from "../src/server/runtimeConfigTypes";
 
 const config: RuntimeWebConfig = {
@@ -9,6 +9,21 @@ const config: RuntimeWebConfig = {
 };
 
 describe("admin proxy", () => {
+  test("session cookies are relayed only on the remembered sign-in endpoint", async () => {
+    const observed: (string | null)[] = [];
+    const cookie = "__Secure-dass-session=opaque; Path=/web/api/session; HttpOnly; Secure; SameSite=Strict";
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      observed.push(new Headers(init?.headers).get("cookie"));
+      return new Response(null, { headers: { "set-cookie": cookie } });
+    }) as unknown as typeof fetch;
+    const headers = { cookie: "other=secret; __Secure-dass-session=opaque" };
+    const session = await forwardWebSession(new Request("http://web.example/web/api/session", { method: "PUT", headers }), { config, fetchImpl });
+    const admin = await forwardAdminApi(new Request("http://web.example/admin/api/status", { headers }), { config, fetchImpl });
+    expect(observed).toEqual(["__Secure-dass-session=opaque", null]);
+    expect(session.headers.get("set-cookie")).toBe(cookie);
+    expect(admin.headers.get("set-cookie")).toBeNull();
+  });
+
   test("passes through a 401 Basic challenge and preserves no-store", async () => {
     const upstream = async () =>
       new Response("sign in required", {

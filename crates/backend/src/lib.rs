@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod rtc;
 pub mod signaling;
 pub mod transport;
+mod web_session;
 
 use axum::{
     Json, Router,

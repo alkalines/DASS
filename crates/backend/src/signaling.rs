@@ -8,6 +8,7 @@ use crate::auth::{InviteStore, random_identifier};
 use crate::listener::PeerAddress;
 use crate::rtc::{MediaCounters, MediaPeer, MediaSetupFailure, TransportConfig};
 use crate::transport::is_private_or_loopback;
+use crate::web_session::{WebGrant, WebSessions};
 use axum::{
     Router,
     extract::{
@@ -113,6 +114,7 @@ enum ConnectionEvent {
 
 #[derive(Clone)]
 pub struct SignalingState {
+    pub(crate) web_sessions: WebSessions,
     maximum_message_bytes: usize,
     invites: watch::Receiver<Arc<InviteStore>>,
     connections: Arc<Semaphore>,
@@ -425,6 +427,7 @@ impl SignalingState {
     pub fn new(invites: watch::Receiver<Arc<InviteStore>>) -> Self {
         let resources = crate::config::ResourceLimits::default();
         Self {
+            web_sessions: WebSessions::default(),
             invites,
             maximum_message_bytes: MAX_MESSAGE_BYTES,
             connections: Arc::new(Semaphore::new(resources.max_sessions)),
@@ -1695,7 +1698,7 @@ async fn login(
     state: &mut SignalingState,
     failure_request_id: &mut String,
     observed_ip: Option<IpAddr>,
-) -> Result<(String, AccountLease), ErrorCode> {
+) -> Result<(String, AccountLease, Option<WebGrant>), ErrorCode> {
     let Some(Ok(Message::Text(text))) = socket.recv().await else {
         return Err(ErrorCode::InvalidMessage);
     };
@@ -1723,6 +1726,24 @@ async fn login(
     }
     // Bounded per-source throttling is an abuse control, not an IP allowlist.
     state.admit_login_source(observed_ip)?;
+    if let LoginInput::Credential(credential) = &login_input
+        && let Some(token) = credential.strip_prefix("web:")
+    {
+        let grant = state
+            .web_sessions
+            .authorize(token)
+            .ok_or(ErrorCode::Unauthorized)?;
+        let policy = state.invites.borrow_and_update();
+        if policy
+            .current(&grant.username)
+            .is_none_or(|user| user.password_hash != grant.password_hash)
+        {
+            return Err(ErrorCode::Unauthorized);
+        }
+        drop(policy);
+        let lease = state.claim_account(grant.username.clone(), true)?;
+        return Ok((message.request_id, lease, Some(grant)));
+    }
     let permit = state
         .verifications
         .clone()
@@ -1752,7 +1773,7 @@ async fn login(
         return Err(ErrorCode::Unauthorized);
     }
     let lease = state.claim_account(account, account_login)?;
-    Ok((message.request_id, lease))
+    Ok((message.request_id, lease, None))
 }
 
 fn remember_request(seen: &mut HashSet<String>, request_id: &str) -> Result<(), ErrorCode> {
@@ -1829,7 +1850,7 @@ async fn run(
         ),
     )
     .await;
-    let (request_id, identity) = match result {
+    let (request_id, identity, mut web_grant) = match result {
         Ok(Ok(value)) => {
             state.metrics.login_succeeded();
             value
@@ -1860,8 +1881,16 @@ async fn run(
     };
     // Sessions are bounded from authentication; there is no scheduled account
     // expiration. Re-authentication starts a fresh session and approvals.
-    let expires = now.saturating_add(SESSION_LIFETIME_SECONDS);
-    let expiry_deadline = Instant::now() + Duration::from_secs(SESSION_LIFETIME_SECONDS as u64);
+    let maximum_lifetime = Duration::from_secs(SESSION_LIFETIME_SECONDS as u64);
+    let lifetime = web_grant.as_ref().map_or(maximum_lifetime, |grant| {
+        maximum_lifetime.min(
+            grant
+                .expires
+                .saturating_duration_since(std::time::Instant::now()),
+        )
+    });
+    let expires = now.saturating_add(lifetime.as_secs() as u32);
+    let expiry_deadline = Instant::now() + lifetime;
     let mut seen = RequestHistory::new(&request_id);
     if !send(
         &mut socket,
@@ -1887,6 +1916,16 @@ async fn run(
     loop {
         tokio::select! {
             biased;
+            _ = async {
+                if let Some(grant) = &mut web_grant {
+                    let _ = grant.revoked.changed().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {
+                close(&mut socket, session.as_ref(), CloseReason::Revoked).await;
+                break;
+            }
             _ = state.invites.changed() => {
                 close(&mut socket, session.as_ref(), CloseReason::Revoked).await;
                 break;

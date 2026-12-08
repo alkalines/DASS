@@ -7,6 +7,7 @@ import type { ViewRequest } from "../src/client/spike/signaling";
 
 interface FakeSignaling {
   closed: AbortSignal;
+  close(): void;
   decisions: Array<{ requestId: string; decision: string }>;
   relays: Array<{ viewerId: string; blob: string }>;
   viewRequestListener: ((request: ViewRequest) => void) | undefined;
@@ -19,8 +20,10 @@ interface FakeSignaling {
 }
 
 function fakeSignaling(): FakeSignaling {
+  const controller = new AbortController();
   const fake: FakeSignaling = {
-    closed: new AbortController().signal,
+    closed: controller.signal,
+    close: () => controller.abort(),
     decisions: [],
     relays: [],
     viewRequestListener: undefined,

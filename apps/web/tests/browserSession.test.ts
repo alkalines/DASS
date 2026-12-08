@@ -55,6 +55,22 @@ describe("browser session signaling", () => {
     expect(session.signedIn).toBe(false);
   });
 
+  test("remembered login sends a web access token without retaining a password", async () => {
+    const socket = new FakeSocket();
+    const session = new DassBrowserSession("wss://dass.example/v1/ws", () => socket);
+    const token = "f".repeat(64);
+    const authentication = session.signInWithToken("alice", async () => token);
+    await tick();
+    socket.open();
+    await tick();
+    expect(socket.sentOperations().at(-1)).toEqual({ type: "login", credential: `web:${token}` });
+    authenticatedReply(socket);
+    await authentication;
+    expect(session.signedIn).toBe(true);
+    expect(session.hasRetainedPassword()).toBe(false);
+    session.signOut();
+  });
+
   test("credential validation rejects malformed identifiers before connecting", async () => {
     const session = new DassBrowserSession("wss://dass.example/v1/ws", () => new FakeSocket());
     await expect(session.signIn("not valid!", "a-long-password")).rejects.toThrow();

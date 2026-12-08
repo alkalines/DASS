@@ -100,7 +100,7 @@ function BrowserWorkspace({
     const stopMedia = () => {
       controller.abort();
       void publishRef.current?.stop();
-      void watchRef.current?.stop();
+      watchRef.current?.stop();
     };
     window.addEventListener("pagehide", stopMedia);
     return () => {
@@ -143,8 +143,8 @@ function BrowserWorkspace({
     }
   }
 
-  async function stopWatching() {
-    await watchRef.current?.stop();
+  function stopWatching() {
+    watchRef.current?.stop();
     watchRef.current = undefined;
     setWatchingName(undefined);
     setWatchStream(undefined);
@@ -157,12 +157,14 @@ function BrowserWorkspace({
     setError(undefined);
     setStatus(undefined);
     setChangedPublisher(undefined);
+    const watch = new BrowserWatchSession(session, signalingUrl, browserIdentityStore());
+    watchRef.current = watch;
+    let hasVideo = false;
     try {
       validateRoomId(roomId.trim());
-      const watch = new BrowserWatchSession(session, signalingUrl, browserIdentityStore());
-      watchRef.current = watch;
       watch.onStreamEnded = () => {
-        if (watchRef.current === watch) watchRef.current = undefined;
+        if (!hasVideo || watchRef.current !== watch) return;
+        watchRef.current = undefined;
         setWatchStream(undefined);
         setWatchingName(undefined);
         setWatchAudioEnabled(false);
@@ -170,13 +172,16 @@ function BrowserWorkspace({
       };
       setWatchingName(publisher.displayName);
       const stream = await watch.watch({ roomId: roomId.trim(), publisherId: publisher.publisherId });
+      if (watchRef.current !== watch) return;
+      hasVideo = true;
       setWatchStream(stream);
       setStatus(`Watching ${publisher.displayName}.`);
     } catch (caught) {
-      if (watchRef.current?.changedIdentity) {
-        setChangedPublisher(watchRef.current.changedIdentity.publisherAccount);
+      if (watchRef.current !== watch) return;
+      if (watch.changedIdentity) {
+        setChangedPublisher(watch.changedIdentity.publisherAccount);
       } else {
-        await stopWatching();
+        stopWatching();
       }
       setWatchingName(undefined);
       setError(errorText(caught));
@@ -187,7 +192,7 @@ function BrowserWorkspace({
     setError(undefined);
     const accepted = await watchRef.current?.acceptChangedIdentity();
     if (accepted) {
-      await stopWatching();
+      stopWatching();
       setChangedPublisher(undefined);
       setStatus("New publisher identity accepted. Watch again to use it.");
     }
@@ -355,7 +360,7 @@ function BrowserWorkspace({
                   >
                     {watchAudioEnabled ? "Mute audio" : "Enable audio"}
                   </Button>
-                  <Button type="button" variant="destructive" onClick={() => void stopWatching()}>
+                  <Button type="button" variant="destructive" onClick={stopWatching}>
                     Stop watching
                   </Button>
                 </div>

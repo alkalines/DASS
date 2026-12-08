@@ -23,6 +23,7 @@ services:
       DASS_WEB_DEFAULT_TLS_CA_FILE: "${DASS_BACKEND_TLS_CA_FILE:-}"
       DASS_WEB_DEFAULT_TLS_SERVER_NAME: "${DASS_BACKEND_TLS_SERVER_NAME:-}"
       DASS_WEB_DEFAULT_SIGNALING_URL: "${DASS_SIGNALING_URL:-}"
+      DASS_WEB_DEFAULT_STUN_URL: "${DASS_WEB_STUN_URL:-}"
       # Bootstrap inputs only: after the first successful migration, edit these
       # in /admin/settings. Existing SQLite values always win over the env.
       DASS_DATABASE_FILE: "/var/lib/dass/dass.sqlite3"

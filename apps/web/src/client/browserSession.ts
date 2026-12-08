@@ -47,8 +47,10 @@ export type SocketFactory = (url: string, protocol: string) => BrowserSocket;
 
 export const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
 
+type BrowserAuthentication = { username: string } & ({ password: string } | { token: () => Promise<string> });
+
 export class DassBrowserSession {
-  private credentials: { username: string; password: string } | undefined;
+  private credentials: BrowserAuthentication | undefined;
   private signaling: SpikeSignaling | undefined;
   private abortController = new AbortController();
   /** Fired when the directory signaling connection closes. */
@@ -57,6 +59,7 @@ export class DassBrowserSession {
   constructor(
     private readonly signalingUrl: string,
     private readonly createSocket?: SocketFactory,
+    readonly stunUrl?: string,
   ) {}
 
   get signedIn(): boolean {
@@ -69,15 +72,17 @@ export class DassBrowserSession {
 
   /** Test/support introspection: whether a password is currently retained in memory. */
   hasRetainedPassword(): boolean {
-    return this.credentials?.password !== undefined && this.credentials.password.length > 0;
+    return Boolean(this.credentials && "password" in this.credentials && this.credentials.password);
   }
 
-  private async connectWith(credentials: { username: string; password: string }, signal: AbortSignal): Promise<SpikeSignaling> {
+  private async connectWith(credentials: BrowserAuthentication, signal: AbortSignal): Promise<SpikeSignaling> {
+    const authentication = "token" in credentials
+      ? { credential: `web:${await credentials.token()}` }
+      : { username: credentials.username, password: credentials.password };
     return SpikeSignaling.connect({
       experimental: true,
       backendUrl: backendOriginFromSignalingUrl(this.signalingUrl),
-      username: credentials.username,
-      password: credentials.password,
+      ...authentication,
       signal,
       createSocket: this.createSocket,
     });
@@ -85,12 +90,20 @@ export class DassBrowserSession {
 
   async signIn(username: string, password: string): Promise<void> {
     validateCredentials(username, password);
-    this.signOut();
-    this.abortController = new AbortController();
-    await this.authenticate({ username, password }, this.abortController.signal);
+    await this.start({ username, password });
   }
 
-  private async authenticate(credentials: { username: string; password: string }, signal: AbortSignal): Promise<void> {
+  async signInWithToken(username: string, token: () => Promise<string>): Promise<void> {
+    await this.start({ username, token });
+  }
+
+  private async start(credentials: BrowserAuthentication): Promise<void> {
+    this.signOut();
+    this.abortController = new AbortController();
+    await this.authenticate(credentials, this.abortController.signal);
+  }
+
+  private async authenticate(credentials: BrowserAuthentication, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
     const signaling = await this.connectWith(credentials, signal);
     if (signal.aborted) {
@@ -137,19 +150,18 @@ export class DassBrowserSession {
     sleep?: (ms: number) => Promise<void>,
   ): Promise<void> {
     if (!this.credentials) throw new Error("Cannot reconnect after sign-out.");
-    return this.reconnect(this.credentials.username, this.credentials.password, sleep);
+    return this.reconnect(this.credentials, sleep);
   }
 
-  async reconnect(
-    username: string,
-    password: string,
+  private async reconnect(
+    credentials: BrowserAuthentication,
     sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   ): Promise<void> {
     const { signal } = this.abortController;
     let lastError: unknown;
     for (let attempt = 0; attempt <= RECONNECT_DELAYS_MS.length; attempt++) {
       try {
-        await this.authenticate({ username, password }, signal);
+        await this.authenticate(credentials, signal);
         return;
       } catch (error) {
         signal.throwIfAborted();

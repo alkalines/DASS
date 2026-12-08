@@ -272,6 +272,30 @@ interoperability is **not yet verified** — see the acceptance notes in
 [README.md](../README.md#host-a-backend) and the OpenSpec change. No
 production-readiness or validated-E2EE claim is made.
 
+For LAN watch or share, DASS requires a literal, usable UDP ICE candidate
+before setting up media. If the browser reports mDNS-only candidates
+(`.local` names), DASS does not resolve them. In a managed Chromium desktop
+test, set the [WebRtcLocalIpsAllowedUrls](https://chromeenterprise.google/policies/#WebRtcLocalIpsAllowedUrls)
+policy for the exact DASS UI origin (for example `http://127.0.0.1:3000`),
+restart the browser, and confirm the policy at `chrome://policy`. This
+exposes local WebRTC IP addresses to that origin; use it only for a DASS
+deployment you trust. It does not change backend admission or E2EE.
+
+When gathering yields no usable UDP candidates, an operator can set
+`DASS_WEB_STUN_URL=stun:stun.example.net:3478` in `.env` or
+`.secrets/backend.env` and recreate `backend`. Use a STUN server you trust
+that the browser can reach. This lets the browser discover its network
+address; it is not a relay. It cannot help if UDP is blocked, or if the
+discovered address fails Rust's existing media-admission policy.
+
+**Keep me signed in** stores an opaque, Secure, HttpOnly cookie for up to
+seven days in browsers that accept secure cookies for the web origin
+(use HTTPS outside loopback testing). The password stays out of browser
+storage. Rust holds the remembered sessions in memory, exchanges the
+cookie for a short-lived access token, and checks the current account
+and administrator role. Signing out revokes the session; password
+changes and backend restarts invalidate remembered sign-ins.
+
 ## Configuration
 
 **SQLite migration:** accounts, administrators and the resource/LAN settings

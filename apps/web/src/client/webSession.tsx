@@ -1,8 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { AdminApiError, createAdminFetch, errorMessage, getAdministrators, type FetchLike } from "./adminApi";
+import {
+  AdminApiError, createAdminFetch, createAuthorizedAdminFetch, errorMessage, getAdministrators, type FetchLike,
+} from "./adminApi";
 import { INSECURE_CONTEXT_MESSAGE } from "./browserCapabilities";
 import { DassBrowserSession, validateCredentials } from "./browserSession";
 import { fetchPublicRuntimeConfig } from "./runtimeConfigClient";
+import { forgetAccount, rememberAccount, restoreAccount, type RememberedAccount } from "./rememberedSession";
 
 interface BrowserConnection {
   session: DassBrowserSession;
@@ -22,7 +25,7 @@ interface WebSession {
   account: WebAccount | undefined;
   adminFetch: FetchLike;
   signingIn: boolean;
-  signIn: (username: string, password: string) => Promise<void>;
+  signIn: (username: string, password: string, remember: boolean) => Promise<void>;
   signOut: (notice?: string) => void;
   notice: string | undefined;
 }
@@ -36,51 +39,61 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
   const cancellation = useRef<AbortController>(undefined);
   const browser = useRef<DassBrowserSession>(undefined);
   const adminAuthorization = useRef<FetchLike>(undefined);
+  const remembered = useRef(false);
 
-  const signOut = useCallback((message?: string) => {
+  const clearSession = useCallback((message?: string) => {
     cancellation.current?.abort();
     cancellation.current = undefined;
     browser.current?.signOut();
     browser.current = undefined;
     adminAuthorization.current = undefined;
+    remembered.current = false;
     setAccount(undefined);
     setSigningIn(false);
     setNotice(message);
   }, []);
 
-  useEffect(() => {
-    const onPageHide = () => signOut();
-    window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
-  }, [signOut]);
+  const signOut = useCallback((message?: string) => {
+    const forget = remembered.current;
+    clearSession(message);
+    if (!forget) return;
+    const controller = new AbortController();
+    cancellation.current = controller;
+    setSigningIn(true);
+    void forgetAccount().catch(() => {
+      if (!controller.signal.aborted) setNotice("Signed out locally. The server could not revoke the remembered sign-in.");
+    }).finally(() => {
+      if (cancellation.current !== controller) return;
+      cancellation.current = undefined;
+      setSigningIn(false);
+    });
+  }, [clearSession]);
 
   const adminFetch = useCallback<FetchLike>(async (path, init) => {
     const authorizedFetch = adminAuthorization.current;
     if (!authorizedFetch) throw new AdminApiError(401, "Administrator sign-in required.");
-    const response = await authorizedFetch(path, init);
+    const response = await authorizedFetch(path, init).catch((error: unknown) => {
+      if (error instanceof AdminApiError && error.status === 401 && adminAuthorization.current === authorizedFetch) {
+        signOut("Administrator access changed. Sign in again.");
+      }
+      throw error;
+    });
     if (response.status === 401 && adminAuthorization.current === authorizedFetch) {
       signOut("Administrator access changed. Sign in again.");
     }
     return response;
   }, [signOut]);
 
-  async function signIn(username: string, password: string) {
-    if (cancellation.current) return;
-    validateCredentials(username, password);
-    if (!globalThis.isSecureContext) throw new Error(INSECURE_CONTEXT_MESSAGE);
-    const controller = new AbortController();
-    cancellation.current = controller;
-    const { signal } = controller;
-    setSigningIn(true);
-    setNotice(undefined);
-
-    async function connectBrowser(): Promise<BrowserConnection> {
-      const { signalingUrl } = await fetchPublicRuntimeConfig();
+  const connectBrowser = useCallback(async (
+    authenticate: (session: DassBrowserSession) => Promise<void>,
+    signal: AbortSignal,
+  ): Promise<BrowserConnection> => {
+      const { signalingUrl, stunUrl } = await fetchPublicRuntimeConfig();
       signal.throwIfAborted();
       if (!signalingUrl) throw new Error("The public signaling endpoint is not configured.");
-      const session = new DassBrowserSession(signalingUrl);
+      const session = new DassBrowserSession(signalingUrl, undefined, stunUrl);
       browser.current = session;
-      await session.signIn(username, password);
+      await authenticate(session);
       signal.throwIfAborted();
       session.onConnectionClosed = () => {
         setAccount((current) => current && { ...current, reconnecting: true });
@@ -92,7 +105,7 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
             if (signal.aborted) return;
             session.signOut();
             const browserError = errorMessage(error);
-            if (!adminAuthorization.current) {
+            if (!adminAuthorization.current && !remembered.current) {
               signOut(browserError);
               return;
             }
@@ -101,9 +114,83 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
         );
       };
       return { session, signalingUrl };
+  }, [signOut]);
+
+  const enterRememberedSession = useCallback((saved: RememberedAccount, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    remembered.current = true;
+    let refresh: Promise<string> | undefined;
+    const token = () => {
+      refresh ??= restoreAccount(signal).then((restored) => {
+        if (restored.username !== saved.username) throw new AdminApiError(401, "Your remembered account changed.");
+        return restored.token;
+      }).finally(() => { refresh = undefined; });
+      return refresh;
+    };
+    const admin = saved.is_admin ? "ready" : undefined;
+    if (admin) {
+      adminAuthorization.current = createAuthorizedAdminFetch(async () => `Bearer ${await token()}`, signal);
     }
+    setAccount({ username: saved.username, admin });
+    void connectBrowser((session) => session.signInWithToken(saved.username, token), signal).then(
+      (connection) => {
+        if (!signal.aborted) setAccount({ username: saved.username, admin, browser: connection });
+      },
+      (error: unknown) => {
+        if (!signal.aborted) setAccount({ username: saved.username, admin, browserError: errorMessage(error) });
+      },
+    );
+  }, [connectBrowser]);
+
+  useEffect(() => {
+    function restore() {
+      if (!globalThis.isSecureContext || cancellation.current) return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      cancellation.current = controller;
+      setSigningIn(true);
+      void restoreAccount(signal).then((saved) => {
+        if (!signal.aborted) enterRememberedSession(saved, signal);
+      }).catch(() => {
+        if (cancellation.current === controller) cancellation.current = undefined;
+      }).finally(() => {
+        if (!signal.aborted) setSigningIn(false);
+      });
+    }
+    const onPageHide = () => clearSession();
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) restore(); };
+    restore();
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      clearSession();
+    };
+  }, [clearSession, enterRememberedSession]);
+
+  async function signIn(username: string, password: string, remember: boolean) {
+    if (cancellation.current) return;
+    validateCredentials(username, password);
+    if (!globalThis.isSecureContext) throw new Error(INSECURE_CONTEXT_MESSAGE);
+    const controller = new AbortController();
+    cancellation.current = controller;
+    const { signal } = controller;
+    setSigningIn(true);
+    setNotice(undefined);
+    const connectWithPassword = () => connectBrowser((session) => session.signIn(username, password), signal);
 
     try {
+      if (remember) {
+        try {
+          const saved = await rememberAccount(username, password, signal);
+          enterRememberedSession(saved, signal);
+          return;
+        } catch (error) {
+          // Initial setup credentials must never produce a persistent session.
+          if (!(error instanceof AdminApiError && error.status === 409)) throw error;
+        }
+      }
       const authorizedFetch = createAdminFetch(username, password, signal);
       let adminResult;
       let adminUnavailable: unknown;
@@ -119,7 +206,7 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
         const admin = adminResult.must_change_password ? "setup" : "ready";
         setAccount({ username, admin });
         if (admin === "ready") {
-          void connectBrowser().then(
+          void connectWithPassword().then(
             (connection) => {
               if (!signal.aborted) setAccount({ username, admin, browser: connection });
             },
@@ -130,7 +217,7 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
         }
       } else {
         try {
-          const connection = await connectBrowser();
+          const connection = await connectWithPassword();
           signal.throwIfAborted();
           setAccount({
             username,

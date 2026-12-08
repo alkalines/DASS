@@ -11,13 +11,14 @@ export function SignIn() {
   const { signingIn, signIn, notice } = useWebSession();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string>();
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(undefined);
     try {
-      await signIn(username.trim(), password);
+      await signIn(username.trim(), password, remember);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -54,6 +55,10 @@ export function SignIn() {
                 <Label htmlFor="password">Password</Label>
                 <Input id="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required />
               </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+                Keep me signed in on this browser
+              </label>
               <Button type="submit" disabled={signingIn}>{signingIn ? "Signing in…" : "Sign in"}</Button>
             </form>
           </CardContent>

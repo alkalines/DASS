@@ -116,14 +116,25 @@ export function createAdminFetch(
   fetchImpl: FetchLike = fetch,
 ): FetchLike {
   const credential = btoa(String.fromCharCode(...new TextEncoder().encode(`${username}:${password}`)));
+  return createAuthorizedAdminFetch(() => `Basic ${credential}`, signal, fetchImpl);
+}
+
+export function createAuthorizedAdminFetch(
+  authorization: () => string | Promise<string>,
+  signal: AbortSignal,
+  fetchImpl: FetchLike = fetch,
+): FetchLike {
   return (path, init) => {
     signal.throwIfAborted();
     if (!path.startsWith("/admin/api/") || !new URL(path, "http://localhost").pathname.startsWith("/admin/api/")) {
       throw new Error("Administrator credentials are only sent to the DASS admin API.");
     }
-    const headers = new Headers(init?.headers);
-    headers.set("authorization", `Basic ${credential}`);
-    return fetchImpl(path, { ...init, headers, signal, credentials: "omit", redirect: "error" });
+    return Promise.resolve(authorization()).then((value) => {
+      signal.throwIfAborted();
+      const headers = new Headers(init?.headers);
+      headers.set("authorization", value);
+      return fetchImpl(path, { ...init, headers, signal, credentials: "omit", redirect: "error" });
+    });
   };
 }
 

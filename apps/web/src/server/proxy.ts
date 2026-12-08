@@ -9,7 +9,7 @@ import { withBackendTls, type BackendTls } from "./backendTls";
 
 export const MAX_PROXY_BODY_BYTES = 65_536;
 
-const HOP_BY_HOP_REQUEST_HEADERS = new Set(["host", "connection", "content-length"]);
+const HOP_BY_HOP_REQUEST_HEADERS = new Set(["host", "connection", "content-length", "cookie"]);
 const HOP_BY_HOP_RESPONSE_HEADERS = new Set(["connection", "transfer-encoding", "content-length", "set-cookie"]);
 
 export interface ProxyDependencies {
@@ -58,11 +58,19 @@ function configErrorResponse(): Response {
  * address always comes from server configuration, never the client.
  */
 export async function forwardAdminApi(request: Request, dependencies: ProxyDependencies): Promise<Response> {
+  return forwardToBackend(request, dependencies, false);
+}
+
+export async function forwardWebSession(request: Request, dependencies: ProxyDependencies): Promise<Response> {
+  return forwardToBackend(request, dependencies, true);
+}
+
+async function forwardToBackend(request: Request, dependencies: ProxyDependencies, webSession: boolean): Promise<Response> {
   const { backendUrl } = dependencies.config;
   if (!backendUrl) return configErrorResponse();
 
   const incomingUrl = new URL(request.url);
-  if (!incomingUrl.pathname.startsWith("/admin/api/")) {
+  if (webSession ? incomingUrl.pathname !== "/web/api/session" : !incomingUrl.pathname.startsWith("/admin/api/")) {
     return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
   const upstreamUrl = `${backendUrl}${incomingUrl.pathname}${incomingUrl.search}`;
@@ -71,6 +79,12 @@ export async function forwardAdminApi(request: Request, dependencies: ProxyDepen
   request.headers.forEach((value, name) => {
     if (!HOP_BY_HOP_REQUEST_HEADERS.has(name.toLowerCase())) headers.set(name, value);
   });
+  if (webSession) {
+    const cookies = request.headers.get("cookie")?.split(";")
+      .map((cookie) => cookie.trim())
+      .filter((cookie) => cookie.startsWith("__Secure-dass-session="));
+    if (cookies?.length) headers.set("cookie", cookies.join("; "));
+  }
 
   const method = request.method.toUpperCase();
   const init: RequestInit = {
@@ -106,7 +120,9 @@ export async function forwardAdminApi(request: Request, dependencies: ProxyDepen
 
   const responseHeaders = new Headers();
   upstream.headers.forEach((value, name) => {
-    if (!HOP_BY_HOP_RESPONSE_HEADERS.has(name.toLowerCase())) responseHeaders.set(name, value);
+    if (!HOP_BY_HOP_RESPONSE_HEADERS.has(name.toLowerCase()) || (webSession && name === "set-cookie")) {
+      responseHeaders.set(name, value);
+    }
   });
   return new Response(upstream.body, {
     status: upstream.status,

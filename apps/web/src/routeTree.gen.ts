@@ -22,6 +22,7 @@ import { Route as ApiCapabilitiesRouteImport } from './routes/api/capabilities'
 import { Route as ApiRuntimeConfigRouteImport } from './routes/api/runtime-config'
 import { Route as ApiUpdateCheckRouteImport } from './routes/api/update-check'
 import { Route as AdminApiSplatRouteImport } from './routes/admin/api/$'
+import { Route as WebApiSessionRouteImport } from './routes/web/api/session'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -88,6 +89,11 @@ const AdminApiSplatRoute = AdminApiSplatRouteImport.update({
   path: '/api/$',
   getParentRoute: () => AdminRouteRoute,
 } as any)
+const WebApiSessionRoute = WebApiSessionRouteImport.update({
+  id: '/web/api/session',
+  path: '/web/api/session',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -103,6 +109,7 @@ export interface FileRoutesByFullPath {
   '/api/update-check': typeof ApiUpdateCheckRoute
   '/admin/': typeof AdminIndexRoute
   '/admin/api/$': typeof AdminApiSplatRoute
+  '/web/api/session': typeof WebApiSessionRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -117,6 +124,7 @@ export interface FileRoutesByTo {
   '/api/update-check': typeof ApiUpdateCheckRoute
   '/admin': typeof AdminIndexRoute
   '/admin/api/$': typeof AdminApiSplatRoute
+  '/web/api/session': typeof WebApiSessionRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -133,6 +141,7 @@ export interface FileRoutesById {
   '/api/update-check': typeof ApiUpdateCheckRoute
   '/admin/': typeof AdminIndexRoute
   '/admin/api/$': typeof AdminApiSplatRoute
+  '/web/api/session': typeof WebApiSessionRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -150,6 +159,7 @@ export interface FileRouteTypes {
     | '/api/update-check'
     | '/admin/'
     | '/admin/api/$'
+    | '/web/api/session'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -164,6 +174,7 @@ export interface FileRouteTypes {
     | '/api/update-check'
     | '/admin'
     | '/admin/api/$'
+    | '/web/api/session'
   id:
     | '__root__'
     | '/'
@@ -179,6 +190,7 @@ export interface FileRouteTypes {
     | '/api/update-check'
     | '/admin/'
     | '/admin/api/$'
+    | '/web/api/session'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -187,6 +199,7 @@ export interface RootRouteChildren {
   ApiCapabilitiesRoute: typeof ApiCapabilitiesRoute
   ApiRuntimeConfigRoute: typeof ApiRuntimeConfigRoute
   ApiUpdateCheckRoute: typeof ApiUpdateCheckRoute
+  WebApiSessionRoute: typeof WebApiSessionRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -282,6 +295,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminApiSplatRouteImport
       parentRoute: typeof AdminRouteRoute
     }
+    '/web/api/session': {
+      id: '/web/api/session'
+      path: '/web/api/session'
+      fullPath: '/web/api/session'
+      preLoaderRoute: typeof WebApiSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -317,6 +337,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCapabilitiesRoute: ApiCapabilitiesRoute,
   ApiRuntimeConfigRoute: ApiRuntimeConfigRoute,
   ApiUpdateCheckRoute: ApiUpdateCheckRoute,
+  WebApiSessionRoute: WebApiSessionRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

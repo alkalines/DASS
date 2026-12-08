@@ -502,6 +502,20 @@ impl Database {
             .optional())
     }
 
+    pub(crate) fn web_account(
+        &self,
+        username: &str,
+    ) -> Result<Option<(String, bool, bool)>, &'static str> {
+        let connection = self.connect()?;
+        sql(connection
+            .query_row(
+                "SELECT password_hash, is_admin, must_change_password FROM users WHERE username=?1",
+                [username],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional())
+    }
+
     pub fn administrators(&self) -> Result<Vec<(String, bool)>, &'static str> {
         let connection = self.connect()?;
         let mut statement = sql(connection.prepare(

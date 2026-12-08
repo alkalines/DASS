@@ -21,7 +21,7 @@ export interface ChangedPublisherIdentity {
 
 export interface WatchSessionDependencies {
   /** Injected for tests: prepares a peer (publisher-prepare is unused here). */
-  preparePeer?: (options: { experimental: true; signal: AbortSignal; e2ee?: boolean }) => Promise<SpikePeer>;
+  preparePeer?: (options: { experimental: true; signal: AbortSignal; e2ee?: boolean; stunUrl?: string }) => Promise<SpikePeer>;
 }
 
 export interface PublisherTrustResult {
@@ -65,6 +65,10 @@ export async function evaluateAndPinPublisher(
 function waitForVideoTrack(peer: SpikePeer, signal: AbortSignal): Promise<MediaStream> {
   return new Promise((resolve, reject) => {
     const check = () => {
+      if (signal.aborted || peer.closed.aborted) {
+        onClosed();
+        return;
+      }
       if (peer.receivedStream.getVideoTracks().some((track) => track.readyState === "live")) {
         cleanup();
         resolve(peer.receivedStream);
@@ -88,7 +92,7 @@ function waitForVideoTrack(peer: SpikePeer, signal: AbortSignal): Promise<MediaS
 
 export class BrowserWatchSession {
   private peer: SpikePeer | undefined;
-  private readonly abortController = new AbortController();
+  private abortController: AbortController | undefined;
   /** Set when an approval presents a changed publisher key (refused). */
   changedIdentity: ChangedPublisherIdentity | undefined;
   /** Safety number for the pinned publisher identity, when available. */
@@ -122,10 +126,11 @@ export class BrowserWatchSession {
     return true;
   }
 
-  async stop(): Promise<void> {
+  stop(): void {
     const peer = this.peer;
     this.peer = undefined;
-    this.abortController.abort();
+    this.abortController?.abort();
+    this.abortController = undefined;
     peer?.close();
   }
 
@@ -134,11 +139,19 @@ export class BrowserWatchSession {
     publisherId: string;
     dependencies?: WatchSessionDependencies;
   }): Promise<MediaStream> {
-    await this.stop();
-    const signal = this.abortController.signal;
+    this.stop();
+    this.changedIdentity = undefined;
+    const controller = new AbortController();
+    this.abortController = controller;
+    const { signal } = controller;
     const identity = await deviceIdentity(this.identityStore);
+    signal.throwIfAborted();
     const prepare = params.dependencies?.preparePeer ?? ((options) => SpikePeer.prepare(options));
-    const peer = await prepare({ experimental: true, signal, e2ee: true });
+    const peer = await prepare({ experimental: true, signal, e2ee: true, stunUrl: this.session.stunUrl });
+    if (signal.aborted) {
+      peer.close();
+      signal.throwIfAborted();
+    }
     this.peer = peer;
     peer.closed.addEventListener(
       "abort",
@@ -191,11 +204,11 @@ export class BrowserWatchSession {
           },
         },
       });
+      return await waitForVideoTrack(peer, signal);
     } catch (error) {
-      await this.stop();
+      if (this.abortController === controller) this.stop();
       throw error;
     }
-    return waitForVideoTrack(peer, signal);
   }
 }
 

@@ -42,7 +42,9 @@ export interface PeerE2ee {
 
 const PREPARATION_MESSAGES = {
     offer_size: "The gathered offer exceeded the spike's 12 KiB limit.",
-    candidate_count: "ICE gathering did not provide one to sixteen usable candidates.",
+    candidate_count: "Too many usable network addresses were gathered for this stream (limit: 16).",
+    candidate_missing: "The browser did not provide a usable UDP address. Check whether the browser or network blocks UDP, or configure a reachable DASS STUN server.",
+    candidate_hidden: "The browser hid its local network addresses (mDNS). This DASS LAN setup needs a literal UDP address. For a managed Chromium test, allow local WebRTC IPs for this DASS site only.",
     candidate_transport: "Chromium provided an unsupported candidate transport or port. The spike requires UDP component 1 and non-privileged ports.",
     capture_tracks: "Capture tracks do not match the explicitly selected video/audio, or a source track has ended.",
     codecs: "Chromium could not configure the required VP8/Opus codec preferences.",
@@ -94,9 +96,12 @@ function isUsableCandidate(candidate: string): boolean {
 export function gatheredCandidates(sdp: string): readonly string[] {
     if (new TextEncoder().encode(sdp).byteLength > 12_288) throw new SpikePreparationError("offer_size");
     const candidates = [...new Set(sdp.split(/\r?\n/).filter(line => line.startsWith("a=candidate:")).map(line => line.slice(2)))];
-    if (candidates.length > 16) throw new SpikePreparationError("candidate_count");
     const usable = candidates.filter(candidate => isUsableCandidate(candidate));
-    if (!usable.length) throw new SpikePreparationError("candidate_count");
+    if (usable.length > 16) throw new SpikePreparationError("candidate_count");
+    if (!usable.length) {
+        const hidden = candidates.some(candidate => candidate.split(/\s+/)[4]?.toLowerCase().endsWith(".local"));
+        throw new SpikePreparationError(hidden ? "candidate_hidden" : "candidate_missing");
+    }
     return usable;
 }
 
@@ -104,14 +109,17 @@ export function gatheredCandidates(sdp: string): readonly string[] {
  * candidates are kept: a public deployment may be IPv6-only, and the backend
  * decides which candidates it may use. */
 export function supportedOffer(sdp: string): string {
-    if (new TextEncoder().encode(sdp).byteLength > 12_288) throw new SpikePreparationError("offer_size");
+    const usable = new Set(gatheredCandidates(sdp));
+    let keptCandidates = 0;
     const kept = sdp.split(/\r?\n/).filter(line => {
         if (!line.startsWith("a=candidate:")) return true;
-        return isUsableCandidate(line.slice(2));
+        if (!usable.has(line.slice(2))) return false;
+        keptCandidates++;
+        return true;
     });
-    const offer = kept.join("\r\n");
-    gatheredCandidates(offer);
-    return offer;
+    // Rust bounds the number of SDP lines, including lines duplicated across media sections.
+    if (keptCandidates > 16) throw new SpikePreparationError("candidate_count");
+    return kept.join("\r\n");
 }
 
 /** Two-phase setup preserves actual candidate ports for the backend's exact allowlist. */
@@ -145,13 +153,19 @@ export class SpikePeer {
         this.timer = setTimeout(() => this.closeWithDiagnostic("Preparation expired after 180 seconds. Prepare fresh candidates.", "preparation:expired"), PREPARATION_TIMEOUT_MS);
     }
 
-    static async prepare(options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean; }): Promise<SpikePeer> {
+    static async prepare(options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean; stunUrl?: string; }): Promise<SpikePeer> {
         if (options.experimental !== true || options.signal.aborted) {
             options.capture?.release();
             throw new SpikePreparationError("cancelled");
         }
         let peer: RTCPeerConnection;
-        try { peer = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" }); }
+        try {
+            peer = new RTCPeerConnection({
+                iceServers: options.stunUrl ? [{ urls: options.stunUrl }] : [],
+                bundlePolicy: "max-bundle",
+                rtcpMuxPolicy: "require",
+            });
+        }
         catch { options.capture?.release(); throw new SpikePreparationError("peer"); }
         const connection = new SpikePeer(peer, options.signal, options.capture);
         let stage: PreparationFailure = "capture_tracks";

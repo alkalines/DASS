@@ -69,11 +69,11 @@ Choose a unique password containing 12–512 UTF-8 bytes. The initial five-chara
 password is a bootstrap-only exception, never accepted for a new/reset password.
 After saving, the web app signs you out. Sign in again with the new password.
 
-The **Administrators** page lists usernames and setup state only. Saving an existing
-username grants administrator access and sets a new password for that account.
+The **Users** page lists both roles. Saving an existing username with the
+Administrator role grants administrator access and sets a new password.
 Revoking access leaves a regular DASS account, except that an unfinished bootstrap
 account is deleted. There are at most 32 administrators; the last one cannot be
-revoked. The **Users** page manages regular accounts. Rust checks the role and
+revoked. Rust checks the role and
 password in SQLite on every administrative read and write. Role and password
 changes take effect without restarting and refresh the signaling credential store.
 

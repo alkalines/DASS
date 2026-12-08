@@ -57,7 +57,7 @@ export class BrowserPublishSession {
     private readonly signalingUrl: string,
     private readonly identityStore: BrowserIdentityStore,
     private readonly dependencies: {
-      preparePeer?: (options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean }) => Promise<SpikePeer>;
+      preparePeer?: (options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean; stunUrl?: string }) => Promise<SpikePeer>;
     } = {},
   ) {}
 
@@ -177,30 +177,29 @@ export class BrowserPublishSession {
   async start(params: { roomId: string; capture: CaptureLease; signal: AbortSignal }): Promise<void> {
     await this.stop();
     this.stopped = false;
-    const identity = await deviceIdentity(this.identityStore);
-    this.identity = identity;
     this.lease = params.capture;
-    const prepare = this.dependencies.preparePeer ?? ((options) => SpikePeer.prepare(options));
-    const peer = await prepare({
-      experimental: true,
-      signal: params.signal,
-      capture: params.capture,
-      e2ee: true,
-    });
-    this.peer = peer;
-    peer.closed.addEventListener(
-      "abort",
-      () => {
-        if (!this.stopped && this.peer === peer) {
-          this.stopped = true;
-          this.onFailure?.("Sharing ended.");
-        }
-      },
-      { once: true },
-    );
-    const signaling = await this.session.connectFresh(params.signal);
-    this.signaling = signaling;
     try {
+      const identity = await deviceIdentity(this.identityStore);
+      params.signal.throwIfAborted();
+      this.identity = identity;
+      const prepare = this.dependencies.preparePeer ?? ((options) => SpikePeer.prepare(options));
+      const peer = await prepare({
+        experimental: true,
+        signal: params.signal,
+        capture: params.capture,
+        e2ee: true,
+        stunUrl: this.session.stunUrl,
+      });
+      this.peer = peer;
+      peer.closed.addEventListener(
+        "abort",
+        () => {
+          if (!this.stopped && this.peer === peer) this.fail("Sharing ended.");
+        },
+        { once: true },
+      );
+      const signaling = await this.session.connectFresh(params.signal);
+      this.signaling = signaling;
       const sessionId = await peer.activate({
         backendUrl: backendOriginFromSignalingUrl(this.signalingUrl),
         roomId: params.roomId,
@@ -250,6 +249,7 @@ export class BrowserPublishSession {
     this.stopped = true;
     const peer = this.peer;
     const lease = this.lease;
+    const signaling = this.signaling;
     this.peer = undefined;
     this.lease = undefined;
     this.signaling = undefined;
@@ -258,6 +258,7 @@ export class BrowserPublishSession {
     this.pending.clear();
     this.epoch = 0;
     peer?.close();
+    signaling?.close();
     try {
       await lease?.release();
     } catch {

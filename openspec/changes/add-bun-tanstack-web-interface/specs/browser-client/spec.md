@@ -27,8 +27,18 @@ surface backend authentication failures without exposing credentials.
 
 #### Scenario: Page reload requires sign-in again
 
-- **WHEN** the browser client page is reloaded or closed
+- **WHEN** the browser client page is reloaded or closed without opting to stay signed in
 - **THEN** no stored credential remains to sign in automatically and the user is shown the sign-in form again
+
+#### Scenario: An opted-in browser restores a valid sign-in
+
+- **WHEN** a browser returns with an unexpired, backend-issued remembered-session cookie
+- **THEN** Rust checks the current account and issues a short-lived access token without recovering or storing the password
+
+#### Scenario: Signing out revokes remembered sign-in
+
+- **WHEN** a remembered user signs out
+- **THEN** Rust revokes the remembered session and closes its signaling connections; the browser must sign in again
 
 #### Scenario: Discord credential is not accepted
 

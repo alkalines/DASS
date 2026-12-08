@@ -8,7 +8,11 @@ which `dass-web` proxies without owning authentication. The Rust backend no
 longer serves panel HTML/JS/CSS. It has these pages and a small shared
 operational log:
 
-- **Users**: add, edit, reset passwords and remove regular DASS accounts; edit display
+- **Users**: manage regular users and administrators in one table. Granting
+  administrator access sets a new password; revoking it keeps the account as
+  a regular user except for unfinished setup accounts. Rust protects the last
+  administrator. For regular accounts, add, edit, reset passwords, remove
+  users, and edit display
   names only. The list also shows whether an account is online, its current
   authenticated connections with their server-observed source addresses, the
   DASS rooms it is in and its publishing/watching activity. Validation is
@@ -39,10 +43,9 @@ operational log:
 - **Settings**: edit SQLite-backed resource limits and LAN admission controls;
   compare saved and active values. Edits require restart. Anonymous access is
   fixed at zero; short-lived login handshakes have their own bounded setting.
-- **Administrators**: grant or revoke administrator access and reset passwords
-  for DASS accounts. Rust checks permissions on every panel request and protects
-  the last administrator. Initial `admin` / `admin` setup must
-  be completed before accessing other panel functionality.
+- **Initial password setup**: the initial `admin` / `admin` password must be
+  changed before accessing other panel functionality. Old Administrators
+  bookmarks lead to Users after setup.
 
 Session-level actions live on the **Streams** page: stopping a stream ends
 that publisher's route and its approved viewer routes, and disconnecting a
@@ -135,8 +138,10 @@ Start the container with `docker compose up -d backend`, then open
 the default compose ports). Enter your DASS username and password in the
 web sign-in form. The sidebar shows the Administration group only after
 Rust verifies the account's administrator role. The web app keeps the
-credential in memory until sign-out or reload; Rust verifies it on every
-admin request. Do not use the hash as the login password. With the initial
+password in memory only. If you opt to stay signed in, Rust uses a revocable
+session cookie and short-lived access tokens instead of storing the password.
+Rust checks the administrator role on every request. Do not use the hash as
+the login password. With the initial
 `admin`/`admin` account, open `/admin/administrators` to complete password setup first.
 
 ## Persistence and policy
