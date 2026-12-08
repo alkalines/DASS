@@ -2,12 +2,15 @@
 //! Password hashes retain their fixed-cost Argon2id policy; no plaintext secrets.
 use crate::{
     admin::{AdminDocument, parse_credentials},
-    auth::{Invite, InviteFile, InviteStore, MAX_INVITE_FILE_BYTES, MAX_USERS_FILE_BYTES, User},
+    auth::{
+        Invite, InviteFile, InviteStore, MAX_ADMINISTRATORS, MAX_INVITE_FILE_BYTES, MAX_USERS,
+        MAX_USERS_FILE_BYTES, User,
+    },
     config::Config,
     rtc::TransportConfig,
     transport::TransportMode,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -36,6 +39,8 @@ const SETTINGS: &[(&str, &str, usize)] = &[
     ("DASS_MAX_INGRESS_BYTES_PER_SECOND", "2000000", 20_000_000),
     ("DASS_MAX_EGRESS_BYTES_PER_SECOND", "4000000", 40_000_000),
 ];
+
+pub(crate) const ADMINISTRATOR_COMMIT_ERROR: &str = "could not commit administrator change";
 
 fn sql<T>(result: rusqlite::Result<T>) -> Result<T, &'static str> {
     result.map_err(|_| "SQLite operation failed; check database integrity and volume permissions")
@@ -132,7 +137,7 @@ impl Database {
         let connection = database.connect()?;
         let version: u32 =
             sql(connection.pragma_query_value(None, "user_version", |row| row.get(0)))?;
-        if version != 2 {
+        if version != 3 {
             return Err("unsupported SQLite schema version");
         }
         Ok(database)
@@ -277,7 +282,7 @@ impl Database {
                 ))?;
             }
             sql(transaction.pragma_update(None, "user_version", 1))?;
-        } else if version != 1 && version != 2 {
+        } else if !matches!(version, 1..=3) {
             return Err("unsupported SQLite schema version");
         }
         if version <= 1 {
@@ -296,6 +301,9 @@ impl Database {
                 sql(transaction.execute("INSERT INTO administrators (username, password_hash, must_change_password) VALUES (?1, ?2, 1)", params![administrator.username, administrator.password_hash]))?;
             }
             sql(transaction.pragma_update(None, "user_version", 2))?;
+        }
+        if version <= 2 {
+            migrate_unified_users(&transaction)?;
         }
         sql(transaction.commit())?;
         // Validate persisted data too; never revive environment seeds on failure.
@@ -369,17 +377,13 @@ impl Database {
 
     pub fn document(&self) -> Result<AdminDocument, &'static str> {
         let connection = self.connect()?;
-        let mut statement = sql(connection.prepare(
-            "SELECT username, password_hash, display_name FROM users ORDER BY username LIMIT 257",
-        ))?;
-        let rows = sql(statement.query_map([], |row| {
-            Ok(User {
-                username: row.get(0)?,
-                password_hash: row.get(1)?,
-                display_name: row.get(2)?,
-            })
-        }))?;
-        let document = AdminDocument::from_users(sql(rows.collect())?);
+        let users = read_users(
+            &connection,
+            "SELECT username, password_hash, display_name FROM users
+             WHERE is_admin=0 ORDER BY username LIMIT ?1",
+            MAX_USERS,
+        )?;
+        let document = AdminDocument::from_users(users);
         document.store()?;
         Ok(document)
     }
@@ -389,9 +393,12 @@ impl Database {
         let mut connection = self.connect()?;
         let transaction =
             sql(connection.transaction_with_behavior(TransactionBehavior::Immediate))?;
-        sql(transaction.execute("DELETE FROM users", []))?;
+        sql(transaction.execute("DELETE FROM users WHERE is_admin=0", []))?;
         for user in &document.users {
-            insert_user(&transaction, user)?;
+            sql(transaction.execute(
+                "INSERT INTO users (username, password_hash, display_name) VALUES (?1, ?2, ?3)",
+                params![user.username, user.password_hash, user.display_name],
+            ))?;
         }
         sql(transaction.commit())
     }
@@ -404,7 +411,12 @@ impl Database {
             |row| row.get(0),
         ))?;
         match mode.as_str() {
-            "accounts" => self.document()?.store(),
+            "accounts" => InviteStore::from_account_rows(read_users(
+                &connection,
+                "SELECT username, password_hash, display_name FROM users
+                 WHERE must_change_password=0 LIMIT ?1",
+                MAX_USERS + MAX_ADMINISTRATORS,
+            )?),
             "invites" => {
                 let mut statement = sql(connection.prepare(
                     "SELECT invite_id, password_hash, display_name FROM invites LIMIT 257",
@@ -429,9 +441,9 @@ impl Database {
 
     pub fn credentials(&self) -> Result<HashMap<String, String>, &'static str> {
         let connection = self.connect()?;
-        let mut statement =
-            sql(connection.prepare("SELECT username, password_hash FROM administrators LIMIT 33"))?;
-        let rows = sql(statement.query_map([], |row| {
+        let mut statement = sql(connection
+            .prepare("SELECT username, password_hash FROM users WHERE is_admin=1 LIMIT ?1"))?;
+        let rows = sql(statement.query_map([MAX_ADMINISTRATORS as i64 + 1], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         }))?;
         let pairs: Vec<_> = sql(rows.collect())?;
@@ -462,21 +474,19 @@ impl Database {
         }
         if administrator {
             parse_credentials(&format!("{}:{}", user.username, user.password_hash))?;
-            sql(transaction.execute("INSERT INTO administrators (username, password_hash, must_change_password) VALUES (?1, ?2, 0) ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash, must_change_password=0", params![user.username, user.password_hash]))?;
-            let count: i64 =
-                sql(transaction
-                    .query_row("SELECT count(*) FROM administrators", [], |row| row.get(0)))?;
-            if count > 32 {
-                return Err("administrator limit reached");
-            }
+            save_admin(&transaction, &user)?;
         } else {
             AdminDocument::from_users(vec![user.clone()]).store()?;
-            sql(transaction.execute("INSERT INTO users VALUES (?1, ?2, ?3) ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash, display_name=excluded.display_name", params![user.username, user.password_hash, user.display_name]))?;
-            let count: i64 =
-                sql(transaction.query_row("SELECT count(*) FROM users", [], |row| row.get(0)))?;
-            if count > crate::auth::MAX_USERS as i64 {
-                return Err("account limit reached");
+            let changed = sql(transaction.execute(
+                "INSERT INTO users (username, password_hash, display_name) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash,
+                 display_name=excluded.display_name WHERE users.is_admin=0",
+                params![user.username, user.password_hash, user.display_name],
+            ))?;
+            if changed == 0 {
+                return Err("administrator passwords must be changed with set-admin");
             }
+            check_user_limit(&transaction)?;
         }
         sql(transaction.commit())
     }
@@ -485,7 +495,7 @@ impl Database {
         let connection = self.connect()?;
         sql(connection
             .query_row(
-                "SELECT password_hash, must_change_password FROM administrators WHERE username=?1",
+                "SELECT password_hash, must_change_password FROM users WHERE username=?1 AND is_admin=1",
                 [username],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -495,11 +505,13 @@ impl Database {
     pub fn administrators(&self) -> Result<Vec<(String, bool)>, &'static str> {
         let connection = self.connect()?;
         let mut statement = sql(connection.prepare(
-            "SELECT username, must_change_password FROM administrators ORDER BY username LIMIT 33",
+            "SELECT username, must_change_password FROM users WHERE is_admin=1 ORDER BY username LIMIT ?1",
         ))?;
-        let rows = sql(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))))?;
+        let rows = sql(statement.query_map([MAX_ADMINISTRATORS as i64 + 1], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        }))?;
         let administrators: Vec<_> = sql(rows.collect())?;
-        if administrators.len() > 32 {
+        if administrators.len() > MAX_ADMINISTRATORS {
             return Err("administrator limit exceeded");
         }
         Ok(administrators)
@@ -525,7 +537,7 @@ impl Database {
             sql(connection.transaction_with_behavior(TransactionBehavior::Immediate))?;
         let record: Option<(String, bool)> = sql(transaction
             .query_row(
-                "SELECT password_hash, must_change_password FROM administrators WHERE username=?1",
+                "SELECT password_hash, must_change_password FROM users WHERE username=?1 AND is_admin=1",
                 [actor],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -540,28 +552,140 @@ impl Database {
             return Err("change your initial administrator password first");
         }
         if let Some(user) = replacement {
-            sql(transaction.execute("INSERT INTO administrators (username, password_hash, must_change_password) VALUES (?1, ?2, 0) ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash, must_change_password=0", params![user.username, user.password_hash]))?;
-            let count: i64 =
-                sql(transaction
-                    .query_row("SELECT count(*) FROM administrators", [], |row| row.get(0)))?;
-            if count > 32 {
-                return Err("administrator limit reached");
-            }
+            save_admin(&transaction, &user)?;
         } else {
-            let count: i64 =
-                sql(transaction
-                    .query_row("SELECT count(*) FROM administrators", [], |row| row.get(0)))?;
-            if count <= 1 {
+            if administrator_count(&transaction)? <= 1 {
                 return Err("cannot remove the last administrator");
             }
-            if sql(transaction.execute("DELETE FROM administrators WHERE username=?1", [username]))?
-                == 0
-            {
+            // Never turn an unfinished bootstrap credential into an active account.
+            let removed = sql(transaction.execute(
+                "DELETE FROM users WHERE username=?1 AND is_admin=1 AND must_change_password=1",
+                [username],
+            ))?;
+            let demoted = sql(transaction.execute(
+                "UPDATE users SET is_admin=0 WHERE username=?1 AND is_admin=1",
+                [username],
+            ))?;
+            if removed + demoted == 0 {
                 return Err("administrator not found");
             }
+            check_user_limit(&transaction)?;
         }
-        sql(transaction.commit())
+        transaction.commit().map_err(|_| ADMINISTRATOR_COMMIT_ERROR)
     }
+}
+
+fn read_users(
+    connection: &Connection,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<User>, &'static str> {
+    let mut statement = sql(connection.prepare(query))?;
+    let rows = sql(statement.query_map([limit as i64 + 1], |row| {
+        Ok(User {
+            username: row.get(0)?,
+            password_hash: row.get(1)?,
+            display_name: row.get(2)?,
+        })
+    }))?;
+    let users: Vec<_> = sql(rows.collect())?;
+    if users.len() > limit {
+        return Err("account limit reached");
+    }
+    Ok(users)
+}
+
+fn migrate_unified_users(transaction: &Transaction<'_>) -> Result<(), &'static str> {
+    sql(transaction.execute_batch(include_str!("migrations/003_unified_users.sql")))?;
+    let mut statement = sql(transaction.prepare(
+        "SELECT username, password_hash, must_change_password FROM administrators ORDER BY username LIMIT ?1",
+    ))?;
+    let rows = sql(statement.query_map([MAX_ADMINISTRATORS as i64 + 1], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, bool>(2)?,
+        ))
+    }))?;
+    let administrators: Vec<_> = sql(rows.collect())?;
+    drop(statement);
+    if administrators.len() > MAX_ADMINISTRATORS {
+        return Err("administrator limit exceeded");
+    }
+    let mut suffix = 0;
+    for (mut username, password_hash, must_change_password) in administrators {
+        if !crate::auth::valid_identifier(&username) {
+            return Err("invalid stored administrator");
+        }
+        crate::auth::validated_hash(&password_hash)?;
+        let in_users = |name: &str| {
+            sql(transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE username=?1)",
+                [name],
+                |row| row.get::<_, bool>(0),
+            ))
+        };
+        if in_users(&username)? {
+            loop {
+                suffix += 1;
+                username = format!("legacy-admin-{suffix}");
+                let reserved = sql(transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM administrators WHERE username=?1)",
+                    [&username],
+                    |row| row.get::<_, bool>(0),
+                ))?;
+                if !reserved && !in_users(&username)? {
+                    break;
+                }
+            }
+        }
+        sql(transaction.execute(
+            "INSERT INTO users (username, password_hash, is_admin, must_change_password)
+             VALUES (?1, ?2, 1, ?3)",
+            params![username, password_hash, must_change_password],
+        ))?;
+    }
+    check_user_limit(transaction)?;
+    InviteStore::from_account_rows(read_users(
+        transaction,
+        "SELECT username, password_hash, display_name FROM users LIMIT ?1",
+        MAX_USERS + MAX_ADMINISTRATORS,
+    )?)?;
+    sql(transaction.execute("DROP TABLE administrators", []))?;
+    sql(transaction.pragma_update(None, "user_version", 3))
+}
+
+fn administrator_count(connection: &Connection) -> Result<i64, &'static str> {
+    sql(
+        connection.query_row("SELECT count(*) FROM users WHERE is_admin=1", [], |row| {
+            row.get(0)
+        }),
+    )
+}
+
+fn check_user_limit(connection: &Connection) -> Result<(), &'static str> {
+    let count: i64 = sql(connection.query_row(
+        "SELECT count(*) FROM users WHERE is_admin=0",
+        [],
+        |row| row.get(0),
+    ))?;
+    if count > MAX_USERS as i64 {
+        return Err("account limit reached");
+    }
+    Ok(())
+}
+
+fn save_admin(transaction: &Transaction<'_>, user: &User) -> Result<(), &'static str> {
+    sql(transaction.execute(
+        "INSERT INTO users (username, password_hash, is_admin) VALUES (?1, ?2, 1)
+         ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash,
+         is_admin=1, must_change_password=0",
+        params![user.username, user.password_hash],
+    ))?;
+    if administrator_count(transaction)? > MAX_ADMINISTRATORS as i64 {
+        return Err("administrator limit reached");
+    }
+    Ok(())
 }
 
 fn insert_user(connection: &Connection, user: &User) -> Result<(), &'static str> {

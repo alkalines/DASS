@@ -129,6 +129,9 @@ pub struct SignalingState {
     login_rate: Arc<Mutex<RateWindow>>,
     login_sources: Arc<Mutex<HashMap<IpAddr, RateWindow>>>,
     transport: Option<TransportConfig>,
+    /// Additional exact browser Origin values allowed on the upgrade
+    /// (the dass-web UI origin), besides https://discord.com.
+    web_origins: Arc<Vec<String>>,
 }
 
 /// What a connected session currently does in its room. Administrative
@@ -436,6 +439,7 @@ impl SignalingState {
             login_rate: Arc::new(Mutex::new(RateWindow::new())),
             login_sources: Arc::new(Mutex::new(HashMap::new())),
             transport: None,
+            web_origins: Arc::new(Vec::new()),
         }
     }
 
@@ -450,6 +454,14 @@ impl SignalingState {
 
     pub fn with_transport(mut self, config: Option<TransportConfig>) -> Self {
         self.transport = config;
+        self
+    }
+
+    /// Allow additional exact browser origins (the dass-web UI) on the
+    /// signaling upgrade. Origins are compared byte-for-byte against the
+    /// single Origin header; see `parse_web_origins` for validation.
+    pub fn with_web_origins(mut self, origins: Vec<String>) -> Self {
+        self.web_origins = Arc::new(origins);
         self
     }
 
@@ -1457,12 +1469,83 @@ pub fn router(mut state: SignalingState, maximum_message_bytes: usize) -> Router
         .with_state(state)
 }
 
-fn exact_origin(headers: &HeaderMap) -> bool {
+fn exact_origin(headers: &HeaderMap, extra_origins: &[String]) -> bool {
     let mut origins = headers.get_all(header::ORIGIN).iter();
-    origins
-        .next()
-        .is_some_and(|value| value == "https://discord.com")
-        && origins.next().is_none()
+    let allowed = origins.next().is_some_and(|value| {
+        value == "https://discord.com" || extra_origins.iter().any(|origin| origin == value)
+    });
+    allowed && origins.next().is_none()
+}
+
+/// Parse the `DASS_WEB_ORIGINS` operator setting: a bounded comma-separated
+/// list of exact origins (`scheme://host[:port]`, no path, query, fragment
+/// or userinfo). Scheme and host are normalized to lowercase, matching how
+/// browsers serialize the Origin header.
+pub fn parse_web_origins(value: &str) -> Result<Vec<String>, String> {
+    let mut origins = Vec::new();
+    for part in value.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let normalized = validate_web_origin(part)?;
+        if !origins.contains(&normalized) {
+            origins.push(normalized);
+        }
+        if origins.len() > 8 {
+            return Err("DASS_WEB_ORIGINS must contain at most 8 origins".to_string());
+        }
+    }
+    Ok(origins)
+}
+
+fn validate_web_origin(value: &str) -> Result<String, String> {
+    let invalid = || {
+        "DASS_WEB_ORIGINS entries must be exact origins like https://app.example:3000".to_string()
+    };
+    let (scheme, authority) = value.split_once("://").ok_or_else(invalid)?;
+    if scheme != "http" && scheme != "https" {
+        return Err(invalid());
+    }
+    if authority.is_empty()
+        || authority.contains(['/', '?', '#', '@', '\\'])
+        || authority
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err(invalid());
+    }
+    // Optional numeric port after the host (IPv6 in brackets supported).
+    let port = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, after) = rest.split_once(']').ok_or_else(invalid)?;
+        if host.is_empty() {
+            return Err(invalid());
+        }
+        if after.is_empty() {
+            None
+        } else if let Some(port) = after.strip_prefix(':') {
+            Some(port)
+        } else {
+            return Err(invalid());
+        }
+    } else {
+        match authority.split_once(':') {
+            Some((host, port)) => {
+                if host.is_empty() {
+                    return Err(invalid());
+                }
+                Some(port)
+            }
+            None => None,
+        }
+    };
+    if let Some(port) = port {
+        let parsed: u16 = port.parse().map_err(|_| invalid())?;
+        if parsed == 0 {
+            return Err(invalid());
+        }
+    }
+    Ok(format!("{scheme}://{authority}").to_lowercase())
 }
 
 async fn upgrade(
@@ -1472,7 +1555,7 @@ async fn upgrade(
     connect_info: Option<Extension<ConnectInfo<PeerAddress>>>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    if !exact_origin(&headers) {
+    if !exact_origin(&headers, &state.web_origins) {
         tracing::warn!(code = "origin", "signaling upgrade rejected");
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -2996,7 +3079,7 @@ mod tests {
     #[test]
     fn origins_are_exact_and_unambiguous() {
         let mut headers = HeaderMap::new();
-        assert!(!exact_origin(&headers));
+        assert!(!exact_origin(&headers, &[]));
         for origin in [
             "null",
             "http://discord.com",
@@ -3004,12 +3087,46 @@ mod tests {
             "https://discord.com.attacker.invalid",
         ] {
             headers.insert(header::ORIGIN, origin.parse().unwrap());
-            assert!(!exact_origin(&headers));
+            assert!(!exact_origin(&headers, &[]));
         }
         headers.insert(header::ORIGIN, "https://discord.com".parse().unwrap());
-        assert!(exact_origin(&headers));
+        assert!(exact_origin(&headers, &[]));
         headers.append(header::ORIGIN, "https://discord.com".parse().unwrap());
-        assert!(!exact_origin(&headers));
+        assert!(!exact_origin(&headers, &[]));
+
+        // Configured web origins are exact too: no suffix/prefix tricks.
+        let allowed = vec!["https://app.example:3000".to_string()];
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ORIGIN, "https://app.example:3000".parse().unwrap());
+        assert!(exact_origin(&headers, &allowed));
+        for origin in [
+            "https://app.example:3000.evil.invalid",
+            "https://app.example",
+            "http://app.example:3000",
+        ] {
+            headers.insert(header::ORIGIN, origin.parse().unwrap());
+            assert!(!exact_origin(&headers, &allowed));
+        }
+    }
+
+    #[test]
+    fn web_origin_parsing_is_exact_and_bounded() {
+        assert_eq!(
+            parse_web_origins(" https://App.Example:3000 , http://127.0.0.1:3000 ").unwrap(),
+            ["https://app.example:3000", "http://127.0.0.1:3000"]
+        );
+        assert!(parse_web_origins("").unwrap().is_empty());
+        for value in [
+            "https://app.example/path",
+            "https://user@app.example",
+            "https://app.example?x=1",
+            "ftp://app.example",
+            "app.example",
+            "https://app.example:notaport",
+            "https://app.example:0",
+        ] {
+            assert!(parse_web_origins(value).is_err(), "{value}");
+        }
     }
 
     #[test]

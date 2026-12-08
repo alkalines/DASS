@@ -19,6 +19,21 @@ RUN if [ "$DASS_SKIP_CHECKS" = false ]; then cargo clippy --workspace --all-targ
 RUN if [ "$DASS_SKIP_CHECKS" = false ]; then cargo test --workspace --locked; fi
 RUN cargo build --locked --release -p dass-backend
 
+# Web interface (apps/web): TanStack Start/Nitro on Bun, compiled to one
+# dass-web binary. Presentation + admin proxy only; Rust stays the sole
+# auth/signaling/media authority. See docs/web-interface-spike.md.
+FROM oven/bun:1.4.5 AS web-builder
+ARG TARGETARCH
+WORKDIR /app
+COPY apps/web/package.json apps/web/bun.lock ./
+RUN bun install --frozen-lockfile --ignore-scripts
+COPY apps/web ./
+RUN case "$TARGETARCH" in \
+      amd64) target=bun-linux-x64 ;; \
+      arm64) target=bun-linux-arm64 ;; \
+      *) echo "Unsupported dass-web architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac && bun scripts/compile.mjs "--target=$target"
+
 # Optional Wings image. Keep runtime last so existing unqualified builds are unchanged.
 FROM debian:bookworm-slim AS pterodactyl
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates tzdata \
@@ -41,7 +56,9 @@ FROM debian:bookworm-slim AS runtime
 RUN groupadd --gid 10001 dass && useradd --uid 10001 --gid dass --no-create-home dass
 RUN mkdir -p /var/lib/dass && chown 10001:10001 /var/lib/dass && chmod 700 /var/lib/dass
 COPY --from=builder /workspace/target/release/dass-backend /usr/local/bin/dass-backend
+COPY --from=web-builder /app/dist/dass-web /usr/local/bin/dass-web
+COPY --chmod=755 docker/backend/entrypoint.sh /usr/local/bin/dass-entrypoint
 USER 10001:10001
-EXPOSE 8080/tcp 50000/udp 50001/udp
+EXPOSE 3000/tcp 8080/tcp 50000/udp 50001/udp
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/usr/local/bin/dass-backend"]
+ENTRYPOINT ["/usr/local/bin/dass-entrypoint"]

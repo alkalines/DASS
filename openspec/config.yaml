@@ -6,12 +6,15 @@ schema: spec-driven
 # Keep general project documentation and discoverable codebase facts out.
 context: |
   DASS — Discord Alternative ScreenShare: a TypeScript Equicord plugin
-  (`plugins/dass`) and a self-hosted Rust backend (`crates/backend`,
-  `crates/protocol`) that replaces Discord's screenshare transport while
-  keeping ordinary Discord voice independent.
+  (`plugins/dass`), a self-hosted Rust backend (`crates/backend`,
+  `crates/protocol`), and a Bun-compiled web UI (`apps/web`) that replaces
+  Discord's screenshare transport while keeping ordinary Discord voice
+  independent. Rust remains the sole auth/signaling/media authority; the
+  web binary is presentation + admin proxy only.
   Write all OpenSpec artifacts in English.
   Read the root `AGENTS.md` first; it owns the project constraints. In
-  particular: Bun is for TypeScript/client tooling only, Rust/Cargo work
+  particular: Bun is for TypeScript/client tooling and the `dass-web` UI
+  server only (never signaling/media/accounts), Rust/Cargo work
   runs only in Docker, the client must not spawn helper processes, and
   DASS credentials are separate from Discord credentials.
   Separate intended behavior from verified behavior in specs and proposals;

@@ -26,6 +26,18 @@ published. See the [release guide](releasing.md#changelog-and-release-notes).
 
 ### Pending / not released
 
+- **Web interface (`dass-web`):** a TanStack Start/Nitro app in `apps/web`,
+  compiled to one Bun binary, now serves the administrator panel (replacing
+  the Rust-embedded pages; `/admin/api/*` and its Basic auth are unchanged
+  and proxied) and a normal-browser user interface for DASS-account
+  sign-in, publisher-approved watching, and capability-gated screen
+  sharing. The single-binary spike passed (see
+  [web-interface-spike.md](web-interface-spike.md)); mock-upstream parity
+  checks pass. Docker validation of the Rust and web images and the
+  browser acceptance matrix (browser↔plugin watch/share in both
+  directions, E2EE fail-closed behavior, mobile watch-only) remain
+  pending, so browser media compatibility and validated E2EE are not
+  claimed.
 - The piped commands become usable once the installer scripts land on
   `main`. Windows installer/injection acceptance, a from-clean
   one-command clone, and Equibop GUI-load verification after

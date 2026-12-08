@@ -2,7 +2,12 @@
 
 Discord Alternative ScreenShare (DASS) uses one Rust backend executable. This
 backend contains an Axum HTTP scaffold and a separate Rust protocol crate, not a
-functioning SFU. All Rust tooling runs inside Docker. Signaling types and
+functioning SFU. Rust remains the sole backend/control plane/media authority; a
+separate `dass-web` binary (`apps/web`, TanStack Start/Nitro compiled with Bun)
+serves only the web presentation layer and proxies `/admin/api/*` to Rust — it
+holds no accounts and never terminates signaling or media. See
+[Web interface](#web-interface-dass-web) below and
+[web-interface-spike.md](web-interface-spike.md). All Rust tooling runs inside Docker. Signaling types and
 structural parsers are documented in [protocol.md](protocol.md). An optional
 invite-backed HTTPS/WSS control plane now passes user-run Docker validation; see
 [control-plane.md](control-plane.md). The media transport exists as an
@@ -196,6 +201,77 @@ timeout. The new bounded listener adds socket admission, initial-I/O deadlines a
 a maximum connection lifetime; its automated tests pass, but it is not complete
 per-IP denial-of-service protection.
 
+## Web interface (`dass-web`)
+
+Compose runs one non-root, read-only, capability-free `backend` container
+with two executables:
+
+- `dass-backend` serves `/health/*`, `/v1/capabilities`, `/v1/ws`
+  (signaling), and `/admin/api/*` on `8080`, plus the UDP media pair.
+- `dass-web` serves the browser and administrator pages on `3000`. Compose
+  publishes this listener on host loopback, independently of `DASS_BIND_IP`.
+  The web process forwards `/admin/api/*` and fetches discovery over
+  container loopback. Rust authenticates all admin requests; the web tier
+  stores and logs no credentials.
+
+```sh
+docker compose up -d --build --remove-orphans backend
+docker compose logs backend
+```
+
+`--remove-orphans` removes the old `web` container when upgrading from the
+two-service layout. The SQLite volume is retained.
+
+With `DASS_INSECURE_LOCAL_DEV=true`, open `http://127.0.0.1:3000` or
+`http://localhost:3000` on the Docker host. The web binary defaults to
+`http://127.0.0.1:8080` upstream. In TLS mode it defaults to
+`https://127.0.0.1:8080`. When the certificate covers a LAN IP or DNS name
+instead of `127.0.0.1`, set that name in `.env` or `.secrets/backend.env`
+(values in `.secrets/backend.env` take precedence):
+
+```dotenv
+DASS_BACKEND_TLS_SERVER_NAME=192.168.1.10
+DASS_BACKEND_TLS_CA_FILE=/run/dass/backend-ca.pem
+DASS_SIGNALING_URL=wss://192.168.1.10:8080/v1/ws
+```
+
+Use your own certificate's SAN and the signaling address reachable by the
+browser. For a private CA, place its public PEM (or the self-signed server
+certificate) under `.secrets/runtime/`, which is already mounted at
+`/run/dass`. Omit the CA file setting if the issuer is already trusted. A
+certificate verification failure returns `502`; a configured CA file that
+cannot be read returns `503`.
+
+Browser signaling connects **directly to Rust** (`DASS_SIGNALING_URL`), never
+through `dass-web`. The Rust WS upgrade accepts the exact
+`https://discord.com` origin (plugin) plus the exact origins configured in
+`DASS_WEB_ORIGINS` in `.env` (by default both loopback web origins with the
+published web port). For LAN access outside insecure local development,
+serve the UI through an HTTPS reverse proxy to host loopback port `3000`
+and set `DASS_WEB_ORIGINS` to the exact HTTPS origin. The browser still
+connects directly to Rust over WSS.
+
+Build the binary without Docker (client tooling may run on the host), from
+the repository root:
+
+```sh
+cd apps/web
+bun install --frozen-lockfile
+bun scripts/compile.mjs         # produces apps/web/dist/dass-web
+DASS_BACKEND_URL=http://127.0.0.1:8080 DASS_SIGNALING_URL=ws://127.0.0.1:8080/v1/ws ./dist/dass-web
+```
+
+Or run the uncompiled Nitro output with `bun run start` in `apps/web` (same
+environment contract; the compiled binary is the shipped artifact — see
+[web-interface-spike.md](web-interface-spike.md)).
+
+Browser watch/share support is intended where the browser supports WebRTC
+E2EE media and (for sharing) `getDisplayMedia` in a secure context; phones
+without screen capture are watch-only. Runtime browser↔plugin
+interoperability is **not yet verified** — see the acceptance notes in
+[README.md](../README.md#host-a-backend) and the OpenSpec change. No
+production-readiness or validated-E2EE claim is made.
+
 ## Configuration
 
 **SQLite migration:** accounts, administrators and the resource/LAN settings
@@ -239,6 +315,10 @@ new account-mode databases also provide the mandatory administrator setup page.
 | `DASS_MAX_PACKETS_PER_SECOND` | 2000 | 1–20000 UDP datagrams per media session |
 | `DASS_MAX_INGRESS_BYTES_PER_SECOND` | 2000000 | Media bytes per session per second |
 | `DASS_MAX_EGRESS_BYTES_PER_SECOND` | 4000000 | Forwarded bytes per session per second |
+| `DASS_WEB_ORIGINS` | unset | Comma-separated exact browser origins allowed on the `/v1/ws` upgrade besides `https://discord.com` (the `dass-web` UI origin); invalid values fail startup |
+| `DASS_BACKEND_URL` | unset | `dass-web` only: internal Rust backend base URL for the admin proxy/discovery; missing = admin fails closed |
+| `DASS_SIGNALING_URL` | unset | `dass-web` only: public signaling URL handed to browsers (e.g. `wss://host/v1/ws`); read at request time, never baked into the bundle |
+| `DASS_WEB_PORT` | 3000 | Compose host loopback port for the web listener in `backend` |
 
 The handler limit is **not** a bound on open TCP sockets, a rate limiter or a
 future RTC peer limit. The listener has its own connection admission bound,

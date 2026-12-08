@@ -140,7 +140,7 @@ a restart.
 - Publish TCP 8080 and exactly the UDP pair FIRST/FIRST+1, independent of client count.
 - Keep the administration panel on a restricted network path or behind a
   separate, private listener. The panel shares the process with the public
-  signaling service; it is protected by separate administrator credentials,
+  signaling service; it requires an account with the administrator role,
   not by a second port.
 - The container runs non-root, read-only, with no Linux capabilities, a
   256 MiB memory limit, one CPU and a 64-process limit. It never mounts the

@@ -1,10 +1,14 @@
 # Control panel
 
-Discord Alternative ScreenShare (DASS) has an optional black-and-white control
-panel served by the existing Rust backend, with no extra server or frontend
-runtime. It has five pages and a small shared operational log:
+Discord Alternative ScreenShare (DASS) has an optional control panel. Since
+the web-interface change, the pages are served by the `dass-web` binary
+(`apps/web`, see [backend web interface](backend.md#web-interface-dass-web))
+and every action goes through the Rust backend's `/admin/api/*` JSON API,
+which `dass-web` proxies without owning authentication. The Rust backend no
+longer serves panel HTML/JS/CSS. It has these pages and a small shared
+operational log:
 
-- **Users**: add, edit, reset passwords and remove DASS accounts; edit display
+- **Users**: add, edit, reset passwords and remove regular DASS accounts; edit display
   names only. The list also shows whether an account is online, its current
   authenticated connections with their server-observed source addresses, the
   DASS rooms it is in and its publishing/watching activity. Validation is
@@ -20,9 +24,11 @@ runtime. It has five pages and a small shared operational log:
 - **Streams**: connected publishers with the room, the start time, the
   current viewers and their accounts, the viewer count, the bounded
   pending-request count, the connection state and the measured ingress/egress
-  bitrate of the live media sessions. **Browser playback is unavailable**:
-  signaling accepts only the Discord client origin, and the panel never
-  receives media. Watch through a publisher-approved DASS client. Admin
+  bitrate of the live media sessions. The panel never receives media.
+  Browser watching/sharing is implemented in the same web app for browsers
+  with the required WebRTC E2EE support (see the verified-vs-intended notes
+  in [Backend](backend.md#web-interface-dass-web)); administrators still
+  watch only through the normal publisher-approval flow. Admin
   authentication never grants media permissions.
 - **Recent events**: a bounded operational log shown on every page with a
   timestamp, a severity and a fixed event code (session join and close, stream
@@ -33,9 +39,9 @@ runtime. It has five pages and a small shared operational log:
 - **Settings**: edit SQLite-backed resource limits and LAN admission controls;
   compare saved and active values. Edits require restart. Anonymous access is
   fixed at zero; short-lived login handshakes have their own bounded setting.
-- **Administrators**: add administrators, reset passwords and remove administrator
-  accounts, with immediate credential revocation and last-administrator protection.
-  These are separate from client accounts. Initial `admin` / `admin` setup must
+- **Administrators**: grant or revoke administrator access and reset passwords
+  for DASS accounts. Rust checks permissions on every panel request and protects
+  the last administrator. Initial `admin` / `admin` setup must
   be completed before accessing other panel functionality.
 
 Session-level actions live on the **Streams** page: stopping a stream ends
@@ -60,10 +66,9 @@ other panel operations until a strong replacement is saved. The Administrators
 page then manages credentials directly in SQLite without environment edits or
 restart. Existing administrator passwords are preserved during migration.
 
-The panel is disabled unless SQLite contains administrator credentials.
-It requires account mode, not legacy invite mode. Use **separate,
-strong administrator passwords**, never Discord credentials or ordinary client
-passwords. Every configured administrator has full panel privileges.
+The panel requires a DASS account with the administrator role and is unavailable
+in legacy invite mode. The same username and password can be used with DASS
+clients. Every configured administrator has full panel privileges.
 
 The exact environment format is:
 
@@ -124,10 +129,15 @@ After formatting/checking/building as below, explicitly start/recreate the backe
 docker compose up -d --build backend
 ```
 
-Open `https://YOUR_TLS_SERVER:8080/admin/users` (or
-`http://127.0.0.1:8080/admin/users` only for isolated local development). The browser
-asks for an administrator username and **plaintext password**; the backend verifies
-it against the configured hash. Do not use the hash as the login password.
+Start the container with `docker compose up -d backend`, then open
+`https://YOUR_WEB_SERVER/admin/users` on the **web** origin (or
+`http://127.0.0.1:3000/admin/users` only for isolated local development with
+the default compose ports). Enter your DASS username and password in the
+web sign-in form. The sidebar shows the Administration group only after
+Rust verifies the account's administrator role. The web app keeps the
+credential in memory until sign-out or reload; Rust verifies it on every
+admin request. Do not use the hash as the login password. With the initial
+`admin`/`admin` account, open `/admin/administrators` to complete password setup first.
 
 ## Persistence and policy
 
@@ -175,14 +185,16 @@ Docker. The dependency lockfile update and full validation commands are in
 [SQLite validation](sqlite.md#validation-pending-docker-execution). Earlier
 validation counts below predate SQLite and must not be treated as evidence for it.
 
-Frontend UI-logic tests passed with Bun 1.4.3: **17 tests, 94 assertions** using a
-small fake DOM. The browser script also bundled successfully. This checks page
-rendering, request headers/payloads, validation, error handling, the live
-connection and activity columns, the stream viewer/bitrate columns, the stop
-and disconnect requests, the bounded event log, SQLite settings form and
-administrator setup/management forms. It does not check real
-browser Basic Auth or backend/media behavior. Run locally with
-`bun test ./tests/admin`.
+The embedded panel's frontend tests were retired with the panel. Current
+web UI coverage lives in `apps/web/tests` (`bun test` in `apps/web`): proxy
+header/challenge pass-through against a mock upstream, runtime config,
+discovery, CSP, admin API request shapes and backend-error surfacing,
+signaling/approval state machines against a fake socket, E2EE identity
+persistence, the standalone transform worker, publish/watch session logic
+with fake peers, and capability gating. This does not check real browser
+Basic Auth prompts or backend/media behavior; those need the Docker +
+browser acceptance runs listed below and in
+[Backend](backend.md#web-interface-dass-web).
 
 Docker socket access was denied in the agent environment. Rust formatting, Clippy,
 compilation and tests **have not run** for this change. No server was started and

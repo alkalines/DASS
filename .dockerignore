@@ -5,6 +5,9 @@ target
 **/target
 node_modules
 **/node_modules
+apps/web/.output
+apps/web/.tanstack
+apps/web/dist
 .env
 .env.*
 .secrets

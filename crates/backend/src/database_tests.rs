@@ -74,6 +74,13 @@ fn imports_normalized_users_admins_settings_once_and_preserves_hashes() {
         database.credentials().unwrap()["operator"],
         admin.password_hash
     );
+    assert!(
+        database
+            .store()
+            .unwrap()
+            .verify_account("operator", "a long admin password")
+            .is_ok()
+    );
     assert_eq!(database.settings().unwrap().0["DASS_MAX_SESSIONS"], "64");
     assert_eq!(
         database.settings().unwrap().0["DASS_MAX_LOGIN_HANDSHAKES"],
@@ -306,7 +313,43 @@ fn provisioning_updates_hashes_in_sqlite_without_plaintext_storage() {
 }
 
 #[test]
-fn default_administrator_requires_setup_and_cannot_grant_client_access() {
+fn provisioning_promotes_the_existing_user_without_leaving_a_second_credential() {
+    let directory = Directory::new();
+    let database = directory.open(&[]).unwrap();
+    database
+        .provision(
+            create_user("alice".into(), "a regular password", Some("Alice".into())).unwrap(),
+            false,
+        )
+        .unwrap();
+    database
+        .provision(
+            create_user("alice".into(), "a new admin password", None).unwrap(),
+            true,
+        )
+        .unwrap();
+    assert!(database.administrator("alice").unwrap().is_some());
+    assert!(database.document().unwrap().users.is_empty());
+    assert!(
+        database
+            .provision(
+                create_user("alice".into(), "an attempted reset", None).unwrap(),
+                false,
+            )
+            .is_err()
+    );
+    let store = database.store().unwrap();
+    assert_eq!(store.display_name("alice"), "Alice");
+    assert!(
+        store
+            .verify_account("alice", "a new admin password")
+            .is_ok()
+    );
+    assert!(store.verify_account("alice", "a regular password").is_err());
+}
+
+#[test]
+fn default_administrator_requires_setup_before_client_access() {
     let directory = Directory::new();
     let database = directory.open(&[]).unwrap();
     let (hash, required) = database.administrator("admin").unwrap().unwrap();
@@ -352,6 +395,13 @@ fn default_administrator_requires_setup_and_cannot_grant_client_access() {
     assert_ne!(new_hash, hash);
     assert!(
         database
+            .store()
+            .unwrap()
+            .verify_account("admin", "a long changed password")
+            .is_ok()
+    );
+    assert!(
+        database
             .edit_administrator("admin", &hash, "other", Some("a long other password"))
             .is_err()
     );
@@ -388,7 +438,7 @@ fn default_administrator_requires_setup_and_cannot_grant_client_access() {
 }
 
 #[test]
-fn schema_two_migrates_existing_admins_without_resetting_their_passwords() {
+fn schema_three_migrates_existing_admins_without_resetting_their_passwords() {
     let directory = Directory::new();
     let user = create_user("existing".into(), "a long existing password", None).unwrap();
     let connection = Connection::open(directory.0.join("dass.sqlite3")).unwrap();
@@ -428,5 +478,63 @@ fn schema_two_migrates_existing_admins_without_resetting_their_passwords() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
+}
+
+#[test]
+fn colliding_legacy_accounts_keep_both_passwords_without_granting_admin_to_the_user() {
+    let directory = Directory::new();
+    let user = create_user("operator".into(), "ordinary account password", None).unwrap();
+    let admin = create_user("operator".into(), "administrator password", None).unwrap();
+    let connection = Connection::open(directory.0.join("dass.sqlite3")).unwrap();
+    connection
+        .execute_batch(include_str!("migrations/001_initial.sql"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!("migrations/002_administrator_management.sql"))
+        .unwrap();
+    connection
+        .execute("INSERT INTO metadata VALUES ('auth_mode', 'accounts')", [])
+        .unwrap();
+    insert_user(&connection, &user).unwrap();
+    connection
+        .execute(
+            "INSERT INTO users VALUES ('legacy-admin-1', ?1, NULL)",
+            [&user.password_hash],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO administrators VALUES ('operator', ?1, 0)",
+            [&admin.password_hash],
+        )
+        .unwrap();
+    connection.pragma_update(None, "user_version", 2).unwrap();
+    drop(connection);
+
+    let database = directory.open(&[]).unwrap();
+    assert!(database.administrator("operator").unwrap().is_none());
+    let (hash, setup) = database.administrator("legacy-admin-2").unwrap().unwrap();
+    assert_eq!(hash, admin.password_hash);
+    assert!(!setup);
+    let store = database.store().unwrap();
+    assert!(
+        store
+            .verify_account("operator", "ordinary account password")
+            .is_ok()
+    );
+    assert!(
+        store
+            .verify_account("legacy-admin-2", "administrator password")
+            .is_ok()
+    );
+    assert!(
+        store
+            .verify_account("operator", "administrator password")
+            .is_err()
+    );
+    assert_eq!(
+        directory.open(&[]).unwrap().administrators().unwrap(),
+        vec![("legacy-admin-2".into(), false)]
+    );
 }

@@ -17,6 +17,12 @@ services:
     environment:
       DASS_INSECURE_LOCAL_DEV: "${DASS_INSECURE_LOCAL_DEV:-true}"
       DASS_LISTEN_ADDR: "0.0.0.0:8080"
+      # Compose reads .env for interpolation. The entrypoint prefers values
+      # from backend.env and uses these fallbacks when only .env sets them.
+      DASS_WEB_DEFAULT_BACKEND_URL: "${DASS_BACKEND_URL:-}"
+      DASS_WEB_DEFAULT_TLS_CA_FILE: "${DASS_BACKEND_TLS_CA_FILE:-}"
+      DASS_WEB_DEFAULT_TLS_SERVER_NAME: "${DASS_BACKEND_TLS_SERVER_NAME:-}"
+      DASS_WEB_DEFAULT_SIGNALING_URL: "${DASS_SIGNALING_URL:-}"
       # Bootstrap inputs only: after the first successful migration, edit these
       # in /admin/settings. Existing SQLite values always win over the env.
       DASS_DATABASE_FILE: "/var/lib/dass/dass.sqlite3"
@@ -42,9 +48,16 @@ services:
       DASS_MAX_PACKETS_PER_SECOND: "${DASS_MAX_PACKETS_PER_SECOND:-2000}"
       DASS_MAX_INGRESS_BYTES_PER_SECOND: "${DASS_MAX_INGRESS_BYTES_PER_SECOND:-2000000}"
       DASS_MAX_EGRESS_BYTES_PER_SECOND: "${DASS_MAX_EGRESS_BYTES_PER_SECOND:-4000000}"
+      # Exact browser Origin(s) allowed on the signaling WebSocket upgrade
+      # besides https://discord.com (the plugin). Set this to the web UI's
+      # HTTPS origin for LAN/public access; otherwise allow both local names.
+      # Comma-separated, origins only.
+      DASS_WEB_ORIGINS: "${DASS_WEB_ORIGINS:-http://127.0.0.1:${DASS_WEB_PORT:-3000},http://localhost:${DASS_WEB_PORT:-3000}}"
     ports:
       # Never change DASS_BIND_IP from loopback while insecure mode is enabled.
       - "${DASS_BIND_IP:-127.0.0.1}:8080:8080/tcp"
+      # The web listener always stays on host loopback, even with LAN signaling.
+      - "127.0.0.1:${DASS_WEB_PORT:-3000}:3000/tcp"
       # The default shared pair. If FIRST_PORT changes, adjust these mappings
       # to that port and FIRST_PORT + 1; Compose cannot evaluate arithmetic.
       - "${DASS_BIND_IP:-127.0.0.1}:50000:50000/udp"
@@ -57,8 +70,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    pids_limit: 64
-    mem_limit: 256m
+    pids_limit: 128
+    mem_limit: 512m
     cpus: 1.0
     stop_grace_period: 10s
 

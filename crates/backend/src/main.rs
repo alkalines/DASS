@@ -84,14 +84,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let admin_credentials = database.credentials()?;
     let resources = config.resources;
     let (sender, receiver) = watch::channel(Arc::new(database.store()?));
+    let web_origins = match std::env::var("DASS_WEB_ORIGINS") {
+        Ok(value) if !value.trim().is_empty() => {
+            match dass_backend::signaling::parse_web_origins(&value) {
+                Ok(origins) => origins,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        _ => Vec::new(),
+    };
     let state = SignalingState::new(receiver)
         .with_transport(transport)
-        .with_limits(resources);
+        .with_limits(resources)
+        .with_web_origins(web_origins);
     let panel = if admin_credentials.is_empty() {
         None
     } else {
         Some(AdminState::new(
-            database.document()?,
             database.path().to_path_buf(),
             sender.clone(),
             state.clone(),

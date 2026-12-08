@@ -1,7 +1,7 @@
 # SQLite configuration and migration
 
-Discord Alternative ScreenShare (DASS) stores users, separate administrator
-credentials, legacy invitations and resource/LAN admission settings in SQLite.
+Discord Alternative ScreenShare (DASS) stores user accounts with administrator
+roles, legacy invitations and resource/LAN admission settings in SQLite.
 This change is **not runtime-accepted or production-ready**. Existing security,
 E2EE, interoperability and readiness limitations are unchanged.
 
@@ -19,14 +19,18 @@ On the first launch with no migrated database, one SQLite transaction:
    deleted users must never reappear. Without that file, `DASS_USERS` is imported.
    Alternatively, `DASS_INVITE_FILE` imports legacy invitations without converting
    them to accounts. Conflicting account/invitation modes are rejected.
-3. Imports `DASS_ADMIN_USERS` into a separate administrators table. Administrator
-   access does not grant stream access; invitation mode does not enable the panel.
+3. Imports legacy `DASS_ADMIN_USERS` before unifying the account tables.
 4. Imports the settings below, using bounded defaults for unset values.
-5. Applies the administrator-management migration and commits schema version 2
-   atomically. Existing version-1 SQLite databases upgrade transactionally too.
-   Existing administrator hashes are preserved. In account mode only, if no
-   administrators were imported, `admin` / `admin` is seeded with a mandatory
-   password-change flag. It is never re-created on routine restarts.
+5. In account mode, if no administrators were imported, seeds `admin` / `admin`
+   with a mandatory password-change flag. It is never re-created on routine restarts.
+6. Upgrades to schema version 3, storing one password hash and role per account
+   in `users`. Existing version-1 and version-2 databases upgrade transactionally.
+   If a legacy user and administrator shared a username, the regular account
+   keeps it. Colliding administrators are processed in username order and moved
+   to the first unused `legacy-admin-N` names (starting at 1), retaining their
+   passwords and setup flags. For example, if you already had a regular `admin`
+   and no imported administrator, initial setup uses `legacy-admin-1` instead
+   of `admin` if that name is free. No regular account gains privileges during migration.
 
 Malformed, oversized, unsupported-version or unreadable legacy inputs abort the
 import. Existing source files are not changed or deleted. A failed transaction
@@ -55,25 +59,23 @@ New account-mode databases without imported administrators start with username
 `admin` and password `admin`. **This is a publicly known setup credential. Keep
 the backend private (prefer loopback access) until it has been changed.** It is
 hashed with the existing salted, fixed-cost Argon2id policy, not stored in plaintext.
-On login, the backend redirects to `/admin/administrators`. Until the initial
-password is replaced, all other panel APIs/actions are blocked server-side; only
-the setup page, its assets and that administrator's own password update are allowed.
-No ordinary client account is created by this default.
+Open `/admin/administrators` to complete setup. Until the initial password is
+replaced, Rust allows the setup check and that administrator's own password update
+but blocks all other administrative API calls.
+The same account can sign in to DASS clients after setup. Administrator access
+does not bypass room, publisher approval, or media requirements.
 
 Choose a unique password containing 12–512 UTF-8 bytes. The initial five-character
 password is a bootstrap-only exception, never accepted for a new/reset password.
-After saving, refresh and sign in with the new password. Browser Basic Auth may
-prompt again; it cannot be reliably logged out server-side. Use a private session.
+After saving, the web app signs you out. Sign in again with the new password.
 
-The **Administrators** page lists usernames and setup state only, and supports
-adding administrators, resetting passwords and removing administrators. There are
-at most 32, all with full panel privileges, separate from DASS client accounts.
-The last administrator cannot be removed, including by concurrent requests.
-To replace a username, add the replacement administrator before removing the old
-one. Credentials are read from SQLite on every authenticated request: password
-changes/removals revoke old credentials without restart. Administrator changes do
-not disconnect DASS client media sessions or grant media access. The database
-rechecks an administrative writer's current credential inside its transaction.
+The **Administrators** page lists usernames and setup state only. Saving an existing
+username grants administrator access and sets a new password for that account.
+Revoking access leaves a regular DASS account, except that an unfinished bootstrap
+account is deleted. There are at most 32 administrators; the last one cannot be
+revoked. The **Users** page manages regular accounts. Rust checks the role and
+password in SQLite on every administrative read and write. Role and password
+changes take effect without restarting and refresh the signaling credential store.
 
 Legacy `DASS_ADMIN_USERS` remains a one-time import, not a live credential source.
 Imported or existing administrators keep their passwords and are not reset to
@@ -82,7 +84,7 @@ the account-management panel. Offline `set-admin` is available for recovery.
 
 ## Settings page
 
-Open `/admin/settings` using a separate administrator login. The page shows
+Open `/admin/settings` using an account with the administrator role. The page shows
 saved values and, when different, the running values. Saves validate the whole
 configuration and commit it atomically. **Restart the backend to apply edits**;
 there is no automatic restart or partial live application. Account edits still
@@ -121,7 +123,8 @@ rejects LAN trust settings. These settings do not edit host firewall rules.
 
 Use `set-user DATABASE_FILE PASSWORD_FILE USERNAME` or
 `set-admin DATABASE_FILE PASSWORD_FILE USERNAME`. They create or reset a record
-directly in SQLite. Password files contain 12–512 UTF-8 bytes, no control
+directly in SQLite. `set-admin` grants the role to an existing user and resets
+their password; `set-user` cannot change an administrator's password. Password files contain 12–512 UTF-8 bytes, no control
 characters, with an optional final LF/CRLF. Keep them private and mode 0600.
 The backend stores only the existing fixed-cost, salted Argon2id hashes.
 

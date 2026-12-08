@@ -11,6 +11,7 @@ pub const MAX_INVITE_FILE_BYTES: usize = 131_072;
 pub const MAX_USERS_FILE_BYTES: usize = 131_072;
 pub const MAX_INVITES: usize = 256;
 pub const MAX_USERS: usize = 256;
+pub(crate) const MAX_ADMINISTRATORS: usize = 32;
 pub const MAX_ACCOUNT_PASSWORD_BYTES: usize = dass_protocol::signaling::MAX_LOGIN_PASSWORD_BYTES;
 pub const MIN_ACCOUNT_PASSWORD_BYTES: usize = 12;
 const MAX_DISPLAY_NAME_BYTES: usize = dass_protocol::signaling::MAX_PUBLISHER_DISPLAY_NAME_BYTES;
@@ -172,9 +173,16 @@ impl InviteStore {
         if file.version != 2 || file.users.len() > MAX_USERS {
             return Err("invalid DASS_USERS");
         }
+        Self::from_account_rows(file.users)
+    }
+
+    pub(crate) fn from_account_rows(users: Vec<User>) -> Result<Self, &'static str> {
+        if users.len() > MAX_USERS + MAX_ADMINISTRATORS {
+            return Err("account limit reached");
+        }
         let mut invites = HashMap::new();
         let mut account_ids = std::collections::HashSet::new();
-        for user in file.users {
+        for user in users {
             if !valid_identifier(&user.username)
                 || user
                     .display_name

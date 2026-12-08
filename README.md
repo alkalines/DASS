@@ -59,6 +59,18 @@ DASS runs on Docker. Follow the [backend setup guide](docs/lan-accounts.md) to
 configure your server and create DASS accounts, then share the server URL with
 the people you want to stream with.
 
+The backend container also runs the web interface (`dass-web`, built from
+`apps/web`). Start both with `docker compose up -d backend`, then open the
+web origin (loopback `http://127.0.0.1:3000` for local development). It provides the
+administrator panel (`/admin/*`, sign-in stays in the Rust backend) and a
+browser user interface: sign in with a DASS account, watch approved streams,
+and share your screen where the browser supports capture. Browsers without
+screen capture (most phones) are intended to be watch-only with an explicit
+message. Browser↔plugin watch/share interoperability and browser E2EE media
+are **not yet runtime-verified**; support is capability-gated and fails
+closed. See [Backend](docs/backend.md#web-interface-dass-web) and
+[Control panel](docs/control-panel.md).
+
 ## Features
 
 - **Feels like Discord screensharing.** Start from the familiar Share button,
@@ -70,11 +82,16 @@ the people you want to stream with.
   windows without disconnecting viewers when the audio setting stays the same.
 - **Watch multiple streams at once.** Each has its own audio controls, and
   DASS retries temporary connection drops.
+- **Browser client (intended, verification pending).** Watch and share from a
+  normal browser with a DASS account where WebRTC/screen capture are
+  available; unsupported browsers degrade honestly instead of faking capture.
 
 ## Development
 
-DASS is a TypeScript Equicord plugin and a Rust backend. Use Bun for the client
-and Docker for backend builds and tests.
+DASS is a TypeScript Equicord plugin, a Rust backend, and a Bun-compiled web
+UI (`apps/web` — presentation and admin proxy only; Rust remains the sole
+auth/signaling/media authority). Use Bun for TypeScript work and Docker for
+Rust backend builds and tests.
 
 [Client development](docs/plugin.md#build-dass-for-equicord-and-equibop) ·
 [Backend development](docs/backend.md) · [Contributor guide](AGENTS.md) ·

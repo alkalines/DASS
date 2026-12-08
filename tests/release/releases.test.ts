@@ -4,17 +4,16 @@ import { runInNewContext } from "node:vm";
 
 import { compareVersions, releasePlan } from "../../scripts/release-plan.mjs";
 import { availablePluginUpdate, fetchPluginUpdate, isNewerRelease, pluginReleaseUrl } from "../../plugins/dass/releaseUpdates";
+import { fetchBackendUpdate, findBackendUpdate } from "../../apps/web/src/server/updateCheck";
 
 const release = (tag: string, names: string[], extra = {}) => ({ tag_name: tag, draft: false, prerelease: false,
     assets: names.map(name => ({ name, state: "uploaded" })), ...extra });
 const full = (version: string) => release(`v${version}`, [`dass-equicord-${version}.zip`, "backend-image.json"]);
 const backend = (version: string) => release(`backend-v${version}`, ["backend-image.json"]);
-const backendSource = readFileSync(new URL("../../crates/backend/src/admin/updates.js", import.meta.url), "utf8");
-const backendContext = { result: undefined, releases: [] as unknown[], current: "0.1.0" };
+// The backend update logic moved from the embedded updates.js into the
+// dass-web server update check (same selection semantics).
 function backendUpdate(releases: unknown[], current = "0.1.0") {
-    const context = { ...backendContext, releases, current };
-    runInNewContext(backendSource.replace("void checkBackendUpdate();", "result = availableBackendUpdate(releases, current);"), context);
-    return context.result as { version: string; url: string; } | undefined;
+    return findBackendUpdate(releases, current);
 }
 
 describe("release plans", () => {
@@ -177,23 +176,24 @@ test("notification teardown suppresses late results and repeated versions", asyn
     stopAgain();
 });
 
-test("admin update notice uses authenticated local version but credential-free GitHub requests", async () => {
+test("admin update notice uses the authenticated local version; the GitHub check is credential-free and server-side", async () => {
+    // The version still comes from the authenticated /admin/api/version
+    // (via the dass-web admin client); GitHub is now queried by the
+    // dass-web server route, so no browser credential or CSP allowance
+    // is involved at all.
+    const noticeSource = readFileSync(new URL("../../apps/web/src/components/updateNotice.tsx", import.meta.url), "utf8");
+    expect(noticeSource).toContain("getVersion(adminFetch)");
+    expect(noticeSource).toContain("/api/update-check?version=");
+    expect(noticeSource).toContain('credentials: "omit"');
+    expect(noticeSource).not.toContain("https://api.github.com");
+
     const calls: { url: string; options: RequestInit; }[] = [];
-    let link: { href?: string; textContent?: string; } | undefined;
-    const context = { AbortController, TextDecoder, setTimeout, clearTimeout,
-        window: { addEventListener() {}, removeEventListener() {} },
-        document: { createElement: () => ({}), querySelector: () => ({ replaceChildren(value: typeof link) { link = value; } }) },
-        fetch: async (url: string, options: RequestInit) => {
-            calls.push({ url, options });
-            return Response.json(url.startsWith("/") ? { version: "0.1.0" } : [backend("0.2.0")]);
-        }, finished: undefined as unknown as Promise<void> };
-    runInNewContext(backendSource.replace("void checkBackendUpdate();", "globalThis.finished = checkBackendUpdate();"), context);
-    await context.finished;
-    expect(calls[0].url).toBe("/admin/api/version");
-    expect(calls[0].options.credentials).toBe("same-origin");
-    expect(calls[1].url).toBe("https://api.github.com/repos/alkalines/DASS/releases?per_page=100");
-    expect(calls[1].options.credentials).toBe("omit");
-    expect(calls[1].options.referrerPolicy).toBe("no-referrer");
-    expect(link?.href).toBe("https://github.com/alkalines/DASS/releases/tag/backend-v0.2.0");
-    expect(link?.textContent).toContain("Backend update available");
+    const update = await fetchBackendUpdate("0.1.0", (async (url: string, options: RequestInit) => {
+        calls.push({ url, options });
+        return Response.json([backend("0.2.0")]);
+    }) as unknown as typeof fetch);
+    expect(calls[0].url).toBe("https://api.github.com/repos/alkalines/DASS/releases?per_page=100");
+    expect(calls[0].options.credentials).toBeUndefined();
+    expect(update?.version).toBe("0.2.0");
+    expect(update?.url).toBe("https://github.com/alkalines/DASS/releases/tag/backend-v0.2.0");
 });

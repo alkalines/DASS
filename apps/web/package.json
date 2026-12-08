@@ -1,0 +1,40 @@
+{
+  "name": "dass-web",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --port 5173",
+    "build": "vite build",
+    "start": "bun run .output/server/index.mjs",
+    "compile": "bun scripts/compile.mjs",
+    "test": "bun test ./tests",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src tests scripts"
+  },
+  "dependencies": {
+    "@radix-ui/react-label": "^2.1.19",
+    "@radix-ui/react-slot": "^1.5.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-router": "^1.171.0",
+    "@tanstack/react-start": "^1.170.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.88.0",
+    "nitro": "^3.0.261103-rc",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "bun-types": "^1.4.5",
+    "oxlint": "^1.97.0",
+    "typescript": "^7.0.2"
+  }
+}

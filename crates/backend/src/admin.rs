@@ -1,12 +1,12 @@
-//! Optional, separate administrator credentials and durable account policy.
+//! Administrator authorization and durable account policy.
 //! No Discord credentials, media bypass, or external control-plane service.
 
 use crate::{
     auth::{
-        InviteStore, MAX_USERS, User, UsersFile, create_user, valid_identifier,
+        InviteStore, MAX_ADMINISTRATORS, MAX_USERS, User, UsersFile, create_user, valid_identifier,
         validate_user_fields, validated_hash,
     },
-    database::{Database, Settings},
+    database::{ADMINISTRATOR_COMMIT_ERROR, Database, Settings},
     signaling::SignalingState,
 };
 use argon2::{Argon2, PasswordVerifier};
@@ -15,7 +15,7 @@ use axum::{
     extract::{Extension, Path, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Redirect, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock, Semaphore, watch};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,10 +64,6 @@ impl AdminDocument {
         .map_err(|_| "invalid account policy")?;
         InviteStore::from_users_bytes(&bytes)
     }
-
-    fn save(&self, path: &std::path::Path) -> Result<(), &'static str> {
-        Database::existing(path.to_path_buf())?.save_document(self)
-    }
 }
 
 /// Exactly USER:ARGON2ID_PHC_HASH pairs separated by semicolons. Never Debug.
@@ -78,7 +74,7 @@ pub fn parse_credentials(value: &str) -> Result<HashMap<String, String>, &'stati
     let mut users = HashMap::new();
     for entry in value.split(';') {
         let (username, hash) = entry.split_once(':').ok_or("invalid DASS_ADMIN_USERS")?;
-        if !valid_identifier(username) || users.len() >= 32 {
+        if !valid_identifier(username) || users.len() >= MAX_ADMINISTRATORS {
             return Err("invalid DASS_ADMIN_USERS");
         }
         validated_hash(hash).map_err(|_| "invalid DASS_ADMIN_USERS hash")?;
@@ -91,18 +87,17 @@ pub fn parse_credentials(value: &str) -> Result<HashMap<String, String>, &'stati
 
 #[derive(Clone)]
 pub struct AdminState {
-    document: Arc<Mutex<AdminDocument>>,
     path: PathBuf,
     sender: watch::Sender<Arc<InviteStore>>,
     signaling: SignalingState,
     workers: Arc<Semaphore>,
     rate: Arc<Mutex<(Instant, usize)>>,
+    access: Arc<RwLock<()>>,
     running_settings: Option<Settings>,
 }
 
 impl AdminState {
     pub fn new(
-        document: AdminDocument,
         path: PathBuf,
         sender: watch::Sender<Arc<InviteStore>>,
         signaling: SignalingState,
@@ -116,51 +111,47 @@ impl AdminState {
             .and_then(|value| value.parse().ok())
             .unwrap_or(2);
         Self {
-            document: Arc::new(Mutex::new(document)),
             path,
             sender,
             signaling,
             workers: Arc::new(Semaphore::new(password_workers)),
             rate: Arc::new(Mutex::new((Instant::now(), 0))),
+            access: Arc::new(RwLock::new(())),
             running_settings,
         }
     }
 
     fn update(
         &self,
-        change: impl FnOnce(&mut AdminDocument) -> Result<(), &'static str>,
+        change: impl FnOnce(&Database, &mut AdminDocument) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
-        let mut current = self
-            .document
-            .lock()
-            .map_err(|_| "panel policy unavailable")?;
-        let mut next = current.clone();
-        change(&mut next)?;
-        let store = next.store()?;
-        if let Err(error) = next.save(&self.path) {
+        let database = Database::existing(self.path.clone())?;
+        let mut document = database.document()?;
+        change(&database, &mut document)?;
+        if let Err(error) = database.save_document(&document) {
             // A commit error may be ambiguous: never authorize stale policy.
             self.sender.send_replace(Arc::new(InviteStore::default()));
             return Err(error);
         }
-        *current = next;
-        // Existing sessions close and release RTC-owned endpoint admissions.
+        self.reload_signaling_accounts(&database)
+    }
+
+    fn reload_signaling_accounts(&self, database: &Database) -> Result<(), &'static str> {
+        let store = database.store().inspect_err(|_| {
+            // Never keep serving stale credentials after a committed change.
+            self.sender.send_replace(Arc::new(InviteStore::default()));
+        })?;
         self.sender.send_replace(Arc::new(store));
         Ok(())
     }
 }
 
 pub fn router(state: AdminState) -> Router {
+    // The administrator HTML/JS/CSS presentation layer lives in the
+    // separate dass-web binary (apps/web); this router serves only the
+    // JSON API. Requests for the old embedded pages/assets fall through
+    // to the application fallback (404).
     Router::new()
-        .route("/admin", get(page))
-        .route("/admin/users", get(page))
-        .route("/admin/rooms", get(page))
-        .route("/admin/streams", get(page))
-        .route("/admin/logs", get(page))
-        .route("/admin/settings", get(page))
-        .route("/admin/administrators", get(page))
-        .route("/admin/app.js", get(script))
-        .route("/admin/updates.js", get(update_script))
-        .route("/admin/style.css", get(stylesheet))
         .route("/admin/api/users", get(users))
         .route(
             "/admin/api/users/{username}",
@@ -185,39 +176,14 @@ pub fn router(state: AdminState) -> Router {
         .with_state(state)
 }
 
-async fn page() -> Html<&'static str> {
-    Html(include_str!("admin/index.html"))
-}
-
 async fn logs() -> Json<serde_json::Value> {
     Json(crate::diagnostics::snapshot())
-}
-
-async fn script() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("admin/app.js"),
-    )
-}
-
-async fn update_script() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("admin/updates.js"),
-    )
 }
 
 async fn version() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "version": option_env!("DASS_RELEASE_VERSION").unwrap_or("0.1.0-dev")
     }))
-}
-
-async fn stylesheet() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("admin/style.css"),
-    )
 }
 
 // Strict, bounded RFC 4648 decoding of the Basic header; not cryptography.
@@ -298,6 +264,7 @@ struct AdminIdentity {
     username: String,
     password_hash: String,
     must_change_password: bool,
+    write_access: Option<Arc<OwnedRwLockWriteGuard<()>>>,
 }
 
 async fn authenticate_inner(state: AdminState, mut request: Request, next: Next) -> Response {
@@ -349,10 +316,21 @@ async fn authenticate_inner(state: AdminState, mut request: Request, next: Next)
         }
         rate.1 += 1;
     }
+    // Keep the authorization check and handler in the same read/write scope.
+    // A role change cannot race another request into acting on an old grant.
+    let (write_access, _read_access) = if write_request {
+        (
+            Some(Arc::new(state.access.clone().write_owned().await)),
+            None,
+        )
+    } else {
+        (None, Some(state.access.read().await))
+    };
     let Ok(permit) = state.workers.clone().try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let path = state.path.clone();
+    let verification_write_access = write_access.clone();
     let verified =
         tokio::task::spawn_blocking(move || -> Result<Option<AdminIdentity>, &'static str> {
             let _permit = permit;
@@ -378,6 +356,7 @@ async fn authenticate_inner(state: AdminState, mut request: Request, next: Next)
                 username,
                 password_hash,
                 must_change_password,
+                write_access: verification_write_access,
             }))
         })
         .await;
@@ -388,14 +367,8 @@ async fn authenticate_inner(state: AdminState, mut request: Request, next: Next)
     };
     if identity.must_change_password {
         let path = request.uri().path();
-        let setup_asset = request.method() == axum::http::Method::GET
-            && matches!(
-                path,
-                "/admin/administrators"
-                    | "/admin/app.js"
-                    | "/admin/style.css"
-                    | "/admin/api/administrators"
-            );
+        let setup_asset =
+            request.method() == axum::http::Method::GET && path == "/admin/api/administrators";
         let own_password_change = request.method() == axum::http::Method::PUT
             && path == format!("/admin/api/administrators/{}", identity.username);
         if !setup_asset && !own_password_change {
@@ -410,7 +383,9 @@ async fn authenticate_inner(state: AdminState, mut request: Request, next: Next)
         }
     }
     request.extensions_mut().insert(identity);
-    next.run(request).await
+    let response = next.run(request).await;
+    drop(write_access);
+    response
 }
 
 async fn administrators(
@@ -461,16 +436,26 @@ async fn edit_administrator(
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        Database::existing(state.path)?.edit_administrator(
-            &identity.username,
-            &identity.password_hash,
-            &username,
-            password.as_deref(),
-        )
+        let _write_access = identity.write_access;
+        let database = Database::existing(state.path.clone())?;
+        database
+            .edit_administrator(
+                &identity.username,
+                &identity.password_hash,
+                &username,
+                password.as_deref(),
+            )
+            .inspect_err(|&error| {
+                if error == ADMINISTRATOR_COMMIT_ERROR {
+                    state.sender.send_replace(Arc::new(InviteStore::default()));
+                }
+            })?;
+        state.reload_signaling_accounts(&database)
     })
     .await
     {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(ADMINISTRATOR_COMMIT_ERROR)) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         Ok(Err(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
@@ -488,7 +473,9 @@ fn challenge() -> Response {
 }
 
 async fn users(State(state): State<AdminState>) -> Response {
-    let Ok(document) = state.document.try_lock() else {
+    let Ok(Ok(document)) =
+        tokio::task::spawn_blocking(move || Database::existing(state.path)?.document()).await
+    else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let users: Vec<_> = document
@@ -531,6 +518,7 @@ async fn settings(State(state): State<AdminState>) -> Response {
 
 async fn save_settings(
     State(state): State<AdminState>,
+    Extension(identity): Extension<AdminIdentity>,
     Json(settings): Json<Settings>,
 ) -> Response {
     let Ok(permit) = state.workers.clone().try_acquire_owned() else {
@@ -538,6 +526,7 @@ async fn save_settings(
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let _write_access = identity.write_access;
         Database::existing(state.path)?.save_settings(&settings)
     })
     .await
@@ -557,13 +546,17 @@ struct UserEdit {
 
 async fn save_user(
     State(state): State<AdminState>,
+    Extension(identity): Extension<AdminIdentity>,
     Path(username): Path<String>,
     Json(edit): Json<UserEdit>,
 ) -> Response {
     if let Err(error) = validate_user_fields(&username, edit.display_name.as_deref()) {
         return (StatusCode::BAD_REQUEST, error).into_response();
     }
-    mutate(state, move |document| {
+    mutate(state, identity, move |database, document| {
+        if database.administrator(&username)?.is_some() {
+            return Err("manage administrator accounts through Administrators");
+        }
         let position = document
             .users
             .iter()
@@ -590,8 +583,12 @@ async fn save_user(
     .await
 }
 
-async fn remove_user(State(state): State<AdminState>, Path(username): Path<String>) -> Response {
-    mutate(state, move |document| {
+async fn remove_user(
+    State(state): State<AdminState>,
+    Extension(identity): Extension<AdminIdentity>,
+    Path(username): Path<String>,
+) -> Response {
+    mutate(state, identity, move |_, document| {
         let index = document
             .users
             .iter()
@@ -603,8 +600,11 @@ async fn remove_user(State(state): State<AdminState>, Path(username): Path<Strin
     .await
 }
 
-async fn disconnect(State(state): State<AdminState>) -> Response {
-    mutate(state, |_| Ok(())).await
+async fn disconnect(
+    State(state): State<AdminState>,
+    Extension(identity): Extension<AdminIdentity>,
+) -> Response {
+    mutate(state, identity, |_, _| Ok(())).await
 }
 
 /// Close one live session. The panel may end a session; it never gains the
@@ -641,13 +641,15 @@ async fn stop_stream(
 
 async fn mutate(
     state: AdminState,
-    change: impl FnOnce(&mut AdminDocument) -> Result<(), &'static str> + Send + 'static,
+    identity: AdminIdentity,
+    change: impl FnOnce(&Database, &mut AdminDocument) -> Result<(), &'static str> + Send + 'static,
 ) -> Response {
     let Ok(permit) = state.workers.clone().try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let _write_access = identity.write_access;
         state.update(change)
     })
     .await
@@ -693,21 +695,14 @@ mod tests {
     ) -> (TestDirectory, AdminState, watch::Receiver<Arc<InviteStore>>) {
         let directory = TestDirectory::new();
         let path = directory.0.join("policy.json");
-        let document = AdminDocument::load_or_seed(&path, r#"{"version":2,"users":[]}"#).unwrap();
-        let (sender, receiver) = watch::channel(Arc::new(document.store().unwrap()));
+        AdminDocument::load_or_seed(&path, r#"{"version":2,"users":[]}"#).unwrap();
+        let database = Database::existing(path.clone()).unwrap();
         if !bootstrap {
             let user = create_user("admin".into(), "a long admin password", None).unwrap();
-            Database::existing(path.clone())
-                .unwrap()
-                .provision(user, true)
-                .unwrap();
+            database.provision(user, true).unwrap();
         }
-        let state = AdminState::new(
-            document,
-            path,
-            sender,
-            SignalingState::new(receiver.clone()),
-        );
+        let (sender, receiver) = watch::channel(Arc::new(database.store().unwrap()));
+        let state = AdminState::new(path, sender, SignalingState::new(receiver.clone()));
         (directory, state, receiver)
     }
 
@@ -728,21 +723,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn all_pages_assets_and_api_require_basic_auth() {
+    async fn api_routes_require_basic_auth_and_embedded_assets_are_gone() {
         let (_directory, state, _) = fixture();
         let app = router(state);
         for path in [
-            "/admin",
-            "/admin/users",
-            "/admin/rooms",
-            "/admin/streams",
-            "/admin/settings",
-            "/admin/administrators",
-            "/admin/app.js",
-            "/admin/updates.js",
-            "/admin/style.css",
             "/admin/api/users",
             "/admin/api/status",
+            "/admin/api/logs",
             "/admin/api/version",
             "/admin/api/settings",
             "/admin/api/administrators",
@@ -756,8 +743,28 @@ mod tests {
             assert!(response.headers().contains_key(header::WWW_AUTHENTICATE));
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         }
+        // The embedded panel moved to dass-web: legacy page/asset paths are
+        // not served by this origin anymore, with or without credentials.
+        for path in [
+            "/admin",
+            "/admin/users",
+            "/admin/rooms",
+            "/admin/streams",
+            "/admin/settings",
+            "/admin/administrators",
+            "/admin/app.js",
+            "/admin/updates.js",
+            "/admin/style.css",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(request(path, "GET", true, ""))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
         let response = app
-            .oneshot(request("/admin/users", "GET", true, ""))
+            .oneshot(request("/admin/api/version", "GET", true, ""))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -1129,16 +1136,15 @@ mod tests {
         let default_request = |path: &str, method: &str, body: &str| {
             with_authorization(request(path, method, true, body), "Basic YWRtaW46YWRtaW4=")
         };
+        // The setup page itself is served by dass-web now; on the Rust
+        // origin the old page path is simply gone (404), while every
+        // other API route stays forbidden below until setup completes.
         let response = app
             .clone()
             .oneshot(default_request("/admin/users", "GET", ""))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
-        assert_eq!(
-            response.headers()[header::LOCATION],
-            "/admin/administrators"
-        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(
             app.clone()
                 .oneshot(default_request("/admin/api/status", "GET", ""))
@@ -1291,6 +1297,94 @@ mod tests {
             app.clone().oneshot(fresh).await.unwrap().status(),
             StatusCode::OK
         );
-        assert!(!receiver.has_changed().unwrap());
+        let store = receiver.borrow();
+        assert!(
+            store
+                .verify_account("admin", "a new admin password")
+                .is_ok()
+        );
+        assert!(
+            store
+                .verify_account("admin", "a long admin password")
+                .is_err()
+        );
+        assert!(
+            store
+                .verify_account("other", "a long other password")
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn valid_user_password_cannot_read_or_write_admin_data_after_demotion() {
+        let (directory, state, _) = fixture();
+        let database = Database::existing(directory.0.join("policy.json")).unwrap();
+        database
+            .provision(
+                create_user("alice".into(), "a long alice password", None).unwrap(),
+                true,
+            )
+            .unwrap();
+        let app = router(state);
+        let alice_request = |path, method, body| {
+            with_authorization(
+                request(path, method, true, body),
+                "Basic YWxpY2U6YSBsb25nIGFsaWNlIHBhc3N3b3Jk",
+            )
+        };
+        assert_eq!(
+            app.clone()
+                .oneshot(alice_request("/admin/api/settings", "GET", ""))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            app.clone()
+                .oneshot(request(
+                    "/admin/api/administrators/alice",
+                    "DELETE",
+                    true,
+                    "{}"
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert!(
+            database
+                .store()
+                .unwrap()
+                .verify_account("alice", "a long alice password")
+                .is_ok()
+        );
+        for (path, method, body) in [
+            ("/admin/api/settings", "GET", ""),
+            ("/admin/api/logs", "GET", ""),
+            ("/admin/api/settings", "PUT", "{}"),
+            (
+                "/admin/api/users/bob",
+                "PUT",
+                r#"{"password":"a long bob password"}"#,
+            ),
+            (
+                "/admin/api/administrators/alice",
+                "PUT",
+                r#"{"password":"a different password"}"#,
+            ),
+            ("/admin/api/disconnect", "POST", "{}"),
+        ] {
+            assert_eq!(
+                app.clone()
+                    .oneshot(alice_request(path, method, body))
+                    .await
+                    .unwrap()
+                    .status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path}"
+            );
+        }
     }
 }
