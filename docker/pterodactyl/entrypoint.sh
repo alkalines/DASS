@@ -32,4 +32,75 @@ fi
 # STARTUP is trusted egg configuration: use one executable with optional quoted
 # arguments, not a pipeline/compound command. Never echo it (it may hold secrets).
 printf 'Starting DASS.\n'
-exec /bin/bash -u -c "exec $startup"
+
+# Default server mode only: the startup command is exactly the backend binary
+# with no arguments (the image default, as configured on the egg). Then run the
+# web UI beside the backend, mirroring docker/backend/entrypoint.sh: dass-web
+# binds container loopback and Rust relays unmatched page requests to it on the
+# primary allocation, so the UI needs no extra port. Any other startup command
+# (including one-off provisioning such as `set-admin ...`) keeps the exec
+# contract: one process, direct signals and exit status, no web UI.
+if [[ "$startup" != "/usr/local/bin/dass-backend" ]]; then
+    exec /bin/bash -u -c "exec $startup"
+fi
+
+# Binary paths are overridable only so the entrypoint tests can stub them;
+# eggs leave the defaults.
+backend_binary="${DASS_BACKEND_BINARY:-/usr/local/bin/dass-backend}"
+web_binary="${DASS_WEB_BINARY:-/usr/local/bin/dass-web}"
+listen_port="${DASS_LISTEN_ADDR##*:}"
+advertised="${DASS_ADVERTISED_IP:-${DASS_RTC_ADVERTISED_IP:-127.0.0.1}}"
+advertised_host="$advertised"
+if [[ $advertised == *:* && $advertised != \[* ]]; then
+    advertised_host="[$advertised]"
+fi
+backend_url="${DASS_BACKEND_URL:-https://127.0.0.1:${listen_port}}"
+web_url="${DASS_WEB_URL:-${DASS_SIGNALING_URL:-https://${advertised_host}:${listen_port}}}"
+backend_tls_ca_file="${DASS_BACKEND_TLS_CA_FILE:-${DASS_TLS_CERT_FILE:-${HOME}/tls/fullchain.pem}}"
+backend_tls_server_name="${DASS_BACKEND_TLS_SERVER_NAME:-$advertised}"
+export DASS_WEB_UPSTREAM_ADDR="${DASS_WEB_UPSTREAM_ADDR:-127.0.0.1:3000}"
+# The backend derives page origins at a fixed port when this is unset; on a
+# Wings allocation that is not 8080 the browser UI would be rejected, so
+# derive the exact origins from the advertised address and listen port.
+# An explicit operator value always wins.
+if [[ -z "${DASS_WEB_ORIGINS:-}" ]]; then
+    export DASS_WEB_ORIGINS="https://${advertised_host}:${listen_port},http://127.0.0.1:${listen_port},http://localhost:${listen_port}"
+fi
+
+backend_pid=
+web_pid=
+
+stop_children() {
+    trap '' TERM INT
+    if [[ -n $backend_pid ]]; then
+        kill -TERM "$backend_pid" 2>/dev/null || true
+    fi
+    if [[ -n $web_pid ]]; then
+        kill -TERM "$web_pid" 2>/dev/null || true
+    fi
+    wait 2>/dev/null || true
+}
+
+trap 'stop_children; exit 0' TERM INT
+
+"$backend_binary" &
+backend_pid=$!
+
+# Pass only presentation settings to the web process, not the Rust bootstrap
+# environment. dass-web listens on container loopback only: the Rust listener
+# on the primary allocation relays UI requests to it (DASS_WEB_UPSTREAM_ADDR).
+/usr/bin/env -i HOST=127.0.0.1 PORT=3000 \
+    DASS_BACKEND_URL="$backend_url" \
+    DASS_BACKEND_TLS_CA_FILE="$backend_tls_ca_file" \
+    DASS_BACKEND_TLS_SERVER_NAME="$backend_tls_server_name" \
+    DASS_WEB_URL="$web_url" \
+    "$web_binary" &
+web_pid=$!
+
+# Only the backend determines the server lifetime, even if the UI exits
+# (page requests then fail closed with 502 while signaling keeps serving).
+status=0
+wait "$backend_pid" || status=$?
+backend_pid=
+stop_children
+exit "$status"

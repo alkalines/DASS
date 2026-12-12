@@ -35,11 +35,15 @@ RUN case "$TARGETARCH" in \
     esac && bun scripts/compile.mjs "--target=$target"
 
 # Optional Wings image. Keep runtime last so existing unqualified builds are unchanged.
+# Like runtime, this image ships both executables: the Wings entrypoint runs
+# dass-web on container loopback beside the backend in its default server mode
+# and Rust relays web UI requests to it on the primary allocation port.
 FROM debian:bookworm-slim AS pterodactyl
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --home-dir /home/container --shell /bin/bash container
 COPY --from=builder /workspace/target/release/dass-backend /usr/local/bin/dass-backend
+COPY --from=web-builder /app/dist/dass-web /usr/local/bin/dass-web
 COPY docker/pterodactyl/entrypoint.sh /entrypoint.sh
 RUN chmod 755 /entrypoint.sh
 ENV USER=container HOME=/home/container TZ=UTC \
