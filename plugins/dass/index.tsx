@@ -433,10 +433,8 @@ export default definePlugin({
                         setShowPreview: showPreview => callPresentation.setPreview({ ...callPresentation.getPreview(), showPreview }),
                         setPauseWhenUnfocused: pauseWhenUnfocused => callPresentation.setPreview({ ...callPresentation.getPreview(), pauseWhenUnfocused }) } : undefined} />);
             }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <line x1="4" y1="6" x2="20" y2="6" /><circle cx="9" cy="6" r="2" fill="currentColor" stroke="none" />
-                <line x1="4" y1="12" x2="20" y2="12" /><circle cx="15" cy="12" r="2" fill="currentColor" stroke="none" />
-                <line x1="4" y1="18" x2="20" y2="18" /><circle cx="7" cy="18" r="2" fill="currentColor" stroke="none" />
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" d="M18.86 9.50L21.45 10.33L21.45 13.67L18.86 14.50L18.62 15.09L19.86 17.51L17.51 19.86L15.09 18.62L14.50 18.86L13.67 21.45L10.33 21.45L9.50 18.86L8.91 18.62L6.49 19.86L4.14 17.51L5.38 15.09L5.14 14.50L2.55 13.67L2.55 10.33L5.14 9.50L5.38 8.91L4.14 6.49L6.49 4.14L8.91 5.38L9.50 5.14L10.33 2.55L13.67 2.55L14.50 5.14L15.09 5.38L17.51 4.14L19.86 6.49L18.62 8.91ZM14.86 13.19L13.19 14.86L10.81 14.86L9.14 13.19L9.14 10.81L10.81 9.14L13.19 9.14L14.86 10.81Z" />
             </svg>
         </button>;
     },

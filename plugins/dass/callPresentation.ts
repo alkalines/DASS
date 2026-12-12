@@ -33,9 +33,9 @@ export function sliderPlaybackVolume(sliderPercent: number) {
 
 /**
  * The DASS participant Discord's picture-in-picture popup should show, if any.
- * Follows native PiP semantics: your own stream shows its preview, and a
- * remote stream shows once it was focused (clicked) and is actually being
- * received. A merely listed or still-loading remote share never auto-opens.
+ * Precedence: your own stream while it is streaming, otherwise the remote
+ * stream you last watched/focused that is actually being received. A merely
+ * listed or still-loading remote share never auto-opens the popup.
  */
 export function pipParticipantFor(selected: DassParticipant | undefined, participants: readonly DassParticipant[],
     watches: readonly WatchStatus[]): DassParticipant | undefined {
@@ -45,10 +45,18 @@ export function pipParticipantFor(selected: DassParticipant | undefined, partici
         return watches.some(status => status.phase === "watching" && !!status.stream
             && status.watchingShare?.roomId === share.roomId && status.watchingShare.shareId === share.shareId);
     };
-    if (selected?.dassShare.kind === "local") return selected;
-    if (selected?.dassShare.kind === "remote" && receiving(selected)) return selected;
-    if (selected?.dassShare.kind === "remote") return undefined;
-    return participants.find(receiving) ?? participants.find(participant => participant.dassShare.kind === "local");
+    const local = participants.find(participant => participant.dassShare.kind === "local");
+    if (local) return local;
+    if (selected && receiving(selected)) return selected;
+    // Last watched remote stream wins when nothing is focused.
+    for (let index = watches.length - 1; index >= 0; index--) {
+        const status = watches[index];
+        const candidate = status.phase === "watching" && !!status.stream && participants.find(participant => receiving(participant)
+            && participant.dassShare.kind === "remote" && participant.dassShare.share.roomId === status.watchingShare?.roomId
+            && participant.dassShare.share.shareId === status.watchingShare?.shareId);
+        if (candidate) return candidate;
+    }
+    return undefined;
 }
 
 export function isFocusedDassWatch(participant: unknown, watches: readonly WatchStatus[], channelId: string) {

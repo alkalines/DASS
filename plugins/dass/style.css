@@ -112,19 +112,13 @@
     object-fit: contain;
 }
 
-.vc-dass-pip-indicators {
-    position: absolute;
-    top: 28px;
-    left: 8px;
-    pointer-events: none;
-}
-
 .vc-dass-pip-name {
     display: block;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    font-size: 14px;
+    font-size: 16px;
+    font-weight: 400;
     line-height: 20px;
     color: #fff;
 }

@@ -18,17 +18,18 @@ const other = projectParticipants([{ key: "dass-remote:call:other", kind: "remot
 const receiving = (share: typeof remoteShare): WatchStatus => ({ phase: "watching", message: "", shares: [], candidates: [], watchingShare: share, stream: {} as MediaStream });
 const loading = (share: typeof remoteShare): WatchStatus => ({ phase: "loading", message: "", shares: [], candidates: [], watchingShare: share });
 
-test("PiP shows your own stream preview, otherwise the focused stream you are receiving", () => {
-    // Publishing only: your own preview is the popup content.
+test("PiP shows your own stream while streaming, otherwise the last watched/focused received stream", () => {
+    // Publishing: your own preview is the popup content, even with a focused received remote share.
     expect(pipParticipantFor(undefined, [local], [])).toBe(local);
-    // Focused remote share that is actually received.
-    expect(pipParticipantFor(remote, [local, remote], [receiving(remoteShare)])).toBe(remote);
-    // Focused local share wins over a received remote share.
-    expect(pipParticipantFor(local, [local, remote], [receiving(remoteShare)])).toBe(local);
-    // No focus: the (last) received remote stream, then your own preview.
-    expect(pipParticipantFor(undefined, [local, remote, other], [receiving(otherShare)])).toBe(other);
+    expect(pipParticipantFor(remote, [local, remote], [receiving(remoteShare)])).toBe(local);
+    expect(pipParticipantFor(remote, [local, remote], [loading(remoteShare)])).toBe(local);
+    // Not publishing: the focused remote share that is actually received.
+    expect(pipParticipantFor(remote, [remote, other], [receiving(remoteShare), receiving(otherShare)])).toBe(remote);
+    // No (receiving) focus: the last watched remote stream.
+    expect(pipParticipantFor(undefined, [remote, other], [receiving(remoteShare), receiving(otherShare)])).toBe(other);
+    expect(pipParticipantFor(remote, [remote, other], [loading(remoteShare), receiving(otherShare)])).toBe(other);
     // A merely listed or still-loading remote share never opens or fills the popup.
-    expect(pipParticipantFor(remote, [local, remote], [loading(remoteShare)])).toBeUndefined();
+    expect(pipParticipantFor(remote, [remote], [loading(remoteShare)])).toBeUndefined();
     expect(pipParticipantFor(undefined, [remote], [])).toBeUndefined();
     expect(pipParticipantFor(undefined, [], [])).toBeUndefined();
 });
@@ -111,9 +112,12 @@ test("PiP content renders DASS participants without native-user assumptions or t
         expect(tile.viewProperties.canDisconnect).toBe(false);
         expect(tile.viewProperties.isSelf).toBe(isSelf);
         expect(tile.viewProperties.canPopout).toBe(false);
-        // Your own DASS stream gets the dedicated native-popup buttons; a remote one does not.
-        expect(tile.viewProperties.canStopStream).toBe(isSelf);
+        // Both own and remote DASS streams get the dedicated stop button in that spot
+        // (Stop Streaming for your own, Stop Watching for someone else's); settings is own-only.
+        expect(tile.viewProperties.canStopStream).toBe(true);
         expect(tile.viewProperties.canSettings).toBe(isSelf);
+        // The streamer name shows bottom-left for own and remote DASS streams alike.
+        expect(tile.viewProperties.canSeeParticipantName).toBe(true);
         expect(tile.renderContent()).toEqual({ pip: participant.id, channel: "call", width: undefined });
         expect(tile.renderParticipantName()).toBe(`dass-name:${participant.id}`);
         tile.handleStopStream();

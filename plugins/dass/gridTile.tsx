@@ -220,17 +220,16 @@ export const NativeGridTile = ErrorBoundary.wrap(GridTile, { message: "DASS stre
 
 /**
  * DASS content for Discord's picture-in-picture popup: bare full-bleed video
- * like the native PiP media-engine video (no grid tile frame/overlay pill),
- * with the LIVE/quality indicator below the popup header. The popup chrome
+ * like the native PiP media-engine video (no grid tile frame, overlay pill,
+ * or LIVE/quality indicators — the popup never shows those). The popup chrome
  * (channel-name header, participant name, stop/settings buttons) stays
  * native-owned; only the video surface and its audio are DASS-owned here.
  */
-function PipTile({ runtime, participant, channel, width }: CallTileProps & { runtime: GridRuntime; }) {
+function PipTile({ runtime, participant, channel }: CallTileProps & { runtime: GridRuntime; }) {
     const tile = participant.dassShare;
     const { publisher, watches } = useGridState(runtime, tile.kind === "local" ? runtime.currentCall() ?? "" : tile.share.roomId);
     const watching = tile.kind === "remote" ? watchStatusFor(watches, tile.share) : undefined;
     const [playbackMessage, setPlaybackMessage] = useState("");
-    const [quality, setQuality] = useState<StreamQuality>();
     const [windowFocused, setWindowFocused] = useState(true);
     const video = useRef<HTMLVideoElement>(null);
     const local = tile.kind === "local";
@@ -265,9 +264,6 @@ function PipTile({ runtime, participant, channel, width }: CallTileProps & { run
         setPlaybackMessage("");
         return attachTilePlayback(element, previewPaused ? undefined : stream, true, () => setPlaybackMessage("Playback was blocked."));
     }, [stream, previewPaused]);
-    useEffect(() => {
-        setQuality(streamTrackQuality(stream?.getVideoTracks()[0]?.getSettings()));
-    }, [stream]);
     const title = participantTitle(participant, runtime.localDisplayName());
     const live = !ended && !failed;
     let content: ReactNode;
@@ -280,14 +276,10 @@ function PipTile({ runtime, participant, channel, width }: CallTileProps & { run
         } : undefined}
         onClose={event => { event.stopPropagation(); stopWatching(); }} />;
     else if (stream) content = <div className="vc-dass-pip-video">
-        <video ref={video} muted playsInline hidden={previewPaused} aria-label={title}
-            onLoadedMetadata={event => {
-                const element = event.currentTarget;
-                setQuality(streamTrackQuality({ ...stream.getVideoTracks()[0]?.getSettings(), height: element.videoHeight }));
-            }} />
-        {previewPaused ? <div className={classes("vc-dass-grid-placeholder", "vc-dass-grid-preview-status")}><Paragraph role="status">
+        <video ref={video} muted playsInline hidden={previewPaused} aria-label={title} />
+        {previewPaused && <div className={classes("vc-dass-grid-placeholder", "vc-dass-grid-preview-status")}><Paragraph role="status">
             {callPresentation.getPreview().showPreview ? "Your preview is paused while Discord is unfocused." : "Your screen share preview is hidden."}
-        </Paragraph></div> : <div className="vc-dass-pip-indicators"><NativeLiveIndicator quality={quality} width={width} /></div>}
+        </Paragraph></div>}
     </div>;
     else if (local) content = previewPaused ? <div className={classes("vc-dass-grid-placeholder", "vc-dass-grid-preview-status")}><Paragraph role="status">
         {callPresentation.getPreview().showPreview ? "Your preview is paused while Discord is unfocused." : "Your screen share preview is hidden."}

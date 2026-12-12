@@ -278,11 +278,15 @@ popup (the floating preview while browsing outside the call view) now also
 opens for DASS: the native opener counted only native streams/cameras, so a
 DASS-only call closed the popup again; it now counts a DASS own-stream preview
 or a focused remote stream that is actually being received. Inside the popup,
-DASS renders bare full-bleed video (not the call-grid tile chrome) with the
-LIVE/quality indicator and its audio, while the native popup chrome supplies
-the channel-name header, the streamer name at bottom-left, and — for your own
-stream — working Stream Settings (the DASS actions menu) and Stop Streaming
-buttons (the native PiP switch menu still lists native participants only).
+DASS renders bare full-bleed video (not the call-grid tile chrome, and never
+the LIVE/resolution indicators the popup does not show) with its audio, while
+the native popup chrome supplies the channel-name header, the streamer name
+at bottom-left, a working Stop Streaming button for your own stream and Stop
+Watching for a remote one in the same spot, and — for your own stream — a
+Stream Settings cog button opening the DASS actions menu. Precedence
+matches the native popup: your own stream while it is streaming, otherwise
+the remote stream you last watched/focused (the native PiP switch menu still
+lists native participants only).
 The patch anchors were verified against the live client factories on
 2026-12-12; real PiP playback and return-to-call behavior still need runtime
 acceptance with the rebuilt plugin. Tile overlays use DASS-owned
