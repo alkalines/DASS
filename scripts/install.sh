@@ -114,48 +114,32 @@ esac
 
 # --- Prerequisites (before any clone, update, or build) --------------------
 
-if ! command -v bun >/dev/null 2>&1; then
-    echo "Warning: Bun was not found on PATH." >&2
-    echo "DASS requires Bun >= $MINIMUM_BUN_VERSION (tested with $TESTED_BUN_VERSION). This installer will not install Bun automatically." >&2
-    echo "Install Bun with: curl -fsSL https://bun.sh/install | bash" >&2
-    echo "(On Linux you also need the unzip package, e.g. sudo apt install unzip. See https://bun.sh/docs/installation)" >&2
-    exit 1
+missing=0
+BUN_VERSION="$(bun --version 2>/dev/null || true)"
+if ! printf '%s\n' "$BUN_VERSION" | awk -F. '
+    /^[0-9]+\.[0-9]+\.[0-9]+/ && ($1+0 > 1 || ($1+0 == 1 && $2+0 >= 3)) { ok=1 }
+    END { exit !ok }
+'; then
+    printf 'Required: Bun >= %s (found: %s; tested: %s)\n' "$MINIMUM_BUN_VERSION" "${BUN_VERSION:-missing}" "$TESTED_BUN_VERSION" >&2
+    missing=1
 fi
-BUN_VERSION="$(bun --version)"
-BUN_MAJOR="$(printf '%s' "$BUN_VERSION" | cut -d. -f1)"
-BUN_MINOR="$(printf '%s' "$BUN_VERSION" | cut -d. -f2)"
-case "$BUN_MAJOR" in ''|*[!0-9]*) BUN_MAJOR=0 ;; esac
-case "$BUN_MINOR" in ''|*[!0-9]*) BUN_MINOR=0 ;; esac
-if [ "$BUN_MAJOR" -lt 1 ] || { [ "$BUN_MAJOR" -eq 1 ] && [ "$BUN_MINOR" -lt 3 ]; }; then
-    echo "Warning: Bun $BUN_VERSION is too old; DASS requires Bun >= $MINIMUM_BUN_VERSION (tested with $TESTED_BUN_VERSION)." >&2
-    echo "Install Bun with: curl -fsSL https://bun.sh/install | bash" >&2
-    echo "(On Linux you also need the unzip package, e.g. sudo apt install unzip. See https://bun.sh/docs/installation)" >&2
-    exit 1
+if ! git --version >/dev/null 2>&1; then
+    printf 'Required: Git (missing)\n' >&2
+    missing=1
 fi
-printf 'Bun %s found (>= %s).\n' "$BUN_VERSION" "$MINIMUM_BUN_VERSION"
-
-if ! command -v git >/dev/null 2>&1; then
-    echo "Warning: Git was not found on PATH." >&2
-    echo "DASS requires Git to clone or update the repository and its pinned submodules. This installer will not install Git automatically." >&2
-    echo "Install Git with your distribution's package manager (for example sudo apt install git or sudo dnf install git), or from https://git-scm.com/download/linux" >&2
-    exit 1
-fi
-
-if ! command -v node >/dev/null 2>&1; then
-    echo "Warning: Node.js was not found on PATH." >&2
-    echo "The DASS build adapter requires Node >= $MINIMUM_NODE_MAJOR. This installer will not install Node automatically." >&2
-    echo "Install Node.js $MINIMUM_NODE_MAJOR or newer from https://nodejs.org/en/download or with your distribution's package manager." >&2
-    exit 1
-fi
-NODE_VERSION="$(node --version)"
-NODE_MAJOR="$(printf '%s' "$NODE_VERSION" | sed 's/^v//' | cut -d. -f1)"
+NODE_VERSION="$(node --version 2>/dev/null || true)"
+NODE_MAJOR="${NODE_VERSION#v}"
+NODE_MAJOR="${NODE_MAJOR%%.*}"
 case "$NODE_MAJOR" in ''|*[!0-9]*) NODE_MAJOR=0 ;; esac
 if [ "$NODE_MAJOR" -lt "$MINIMUM_NODE_MAJOR" ]; then
-    echo "Warning: Node $NODE_VERSION is too old; the DASS build adapter requires Node >= $MINIMUM_NODE_MAJOR." >&2
-    echo "Install Node.js $MINIMUM_NODE_MAJOR or newer from https://nodejs.org/en/download or with your distribution's package manager." >&2
-    exit 1
+    printf 'Required: Node.js >= %s (found: %s)\n' "$MINIMUM_NODE_MAJOR" "${NODE_VERSION:-missing}" >&2
+    missing=1
 fi
-printf 'Node %s and Git found.\n' "$NODE_VERSION"
+if [ "$missing" -ne 0 ]; then
+    fail "Download the required tools here, then rerun this command:
+https://github.com/alkalines/DASS/blob/main/docs/plugin.md#linux-build-tools"
+fi
+printf 'Build tools: Bun %s, Git, Node %s.\n' "$BUN_VERSION" "$NODE_VERSION"
 
 # --- Install directory ------------------------------------------------------
 
@@ -244,7 +228,7 @@ classify_checkout() {
         return
     fi
     CHECKOUT_REVISION="$(git -C "$INSTALL_DIR" rev-parse HEAD 2>/dev/null || true)"
-    if [ "$NO_UPDATE" -eq 1 ]; then
+    if [ "$NO_UPDATE" -eq 1 ] || [ "${DASS_INSTALL_REEXECUTED:-}" = 1 ]; then
         CLASSIFY_ACTION="use-as-is"
         CLASSIFY_REASON="using the existing checkout as-is (--no-update)"
         return
@@ -305,13 +289,13 @@ if [ "$DRY_RUN" -eq 1 ]; then
             printf '  Checkout: clone %s (%s) into %s, refresh submodules, then hand off to scripts/install.mjs from that checkout.\n' "$REPOSITORY_URL" "$BRANCH" "$INSTALL_DIR"
             ;;
         fast-forward)
-            printf '  Checkout: fetch origin/main and fast-forward the clean checkout in %s (%s), refresh submodules, then hand off to scripts/install.mjs.\n' "$INSTALL_DIR" "$CLASSIFY_REASON"
+            printf '  Checkout: fetch origin/%s and fast-forward the clean checkout in %s (%s), refresh submodules, then hand off to scripts/install.mjs.\n' "$BRANCH" "$INSTALL_DIR" "$CLASSIFY_REASON"
             ;;
         current)
-            printf '  Checkout: report %s current (%s at %s), refresh submodules, then hand off to scripts/install.mjs.\n' "$INSTALL_DIR" "$CLASSIFY_REASON" "${CHECKOUT_REVISION:-unknown revision}"
+            printf '  Checkout: fetch origin/%s even though the cached revision looks current; fast-forward if behind, refresh submodules, then rebuild.\n' "$BRANCH"
             ;;
         update)
-            printf '  Checkout: fetch origin/main and fast-forward %s if behind (or report it current), refresh submodules, then hand off to scripts/install.mjs.\n' "$INSTALL_DIR"
+            printf '  Checkout: fetch origin/%s and fast-forward %s if behind (or report it current), refresh submodules, then hand off to scripts/install.mjs.\n' "$BRANCH" "$INSTALL_DIR"
             ;;
         use-as-is)
             printf '  Checkout: skip fetch/pull and build the existing checkout as-is (--no-update, revision %s).\n' "${CHECKOUT_REVISION:-unknown revision}"
@@ -337,14 +321,10 @@ case "$CLASSIFY_ACTION" in
     use-as-is)
         printf 'Using the existing checkout as-is (--no-update) at revision %s.\n' "${CHECKOUT_REVISION:-unknown revision}"
         ;;
-    current)
-        refresh_submodules
-        printf 'Checkout in %s is already up to date at revision %s.\n' "$INSTALL_DIR" "${CHECKOUT_REVISION:-unknown revision}"
-        ;;
-    fast-forward|update)
+    current|fast-forward|update)
         PREVIOUS_REVISION="$CHECKOUT_REVISION"
         if ! git -C "$INSTALL_DIR" fetch origin "$BRANCH"; then
-            fail "self-update failed: fetching the latest main did not succeed (for example, there is no network connection). Nothing was built. Re-run with --no-update to proceed with the existing checkout as-is."
+            fail "self-update failed: fetching $BRANCH failed. Nothing was built. Re-run with --no-update to use the existing checkout."
         fi
         classify_checkout
         case "$CLASSIFY_ACTION" in
@@ -353,7 +333,7 @@ case "$CLASSIFY_ACTION" in
                 printf 'Checkout in %s is already up to date at revision %s.\n' "$INSTALL_DIR" "$(git -C "$INSTALL_DIR" rev-parse HEAD)"
                 ;;
             fast-forward)
-                git -C "$INSTALL_DIR" pull --ff-only origin "$BRANCH" || fail "fast-forwarding $INSTALL_DIR failed; local $BRANCH and origin/$BRANCH may have diverged. Nothing was merged. Resolve this, or re-run with --no-update to build the existing checkout as-is."
+                git -C "$INSTALL_DIR" merge --ff-only FETCH_HEAD || fail "fast-forwarding $INSTALL_DIR failed; local $BRANCH and origin/$BRANCH may have diverged. Nothing was merged. Resolve this, or re-run with --no-update to build the existing checkout as-is."
                 refresh_submodules
                 printf 'Updated %s: %s -> %s.\n' "$INSTALL_DIR" "$PREVIOUS_REVISION" "$(git -C "$INSTALL_DIR" rev-parse HEAD)"
                 ;;

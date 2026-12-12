@@ -137,7 +137,7 @@ On Wayland the main handler passes the selected source with `skipPicker: true`;
 the quality/audio panel still runs. Windows optionally uses Electron loopback.
 
 **Distinguish pinned upstream from the DASS build overlays.**
-`tooling/equibop/dassCapture.ts`, `dassCaptureLifecycle.ts`,
+`archive/legacy/equibop-capture/dassCapture.ts`, `dassCaptureLifecycle.ts`,
 `installedCapture.ts`, `screenShareFixes.ts` and `captureOwnership.ts` implement
 DASS's narrow host bridge/ownership changes in the adapted build. The bridge
 calls the installed capture function at call time, waits for the complete flow,
@@ -149,7 +149,7 @@ The quality constraint application is asynchronous and logs failure; a returned
 lease is not proof the requested resolution/FPS was honored. Measure or inspect
 actual track settings separately without recording captured frames.
 
-`scripts/stage-equibop-capture.mjs` is the host overlay staging implementation.
+`archive/legacy/equibop-capture/stage-equibop-capture.mjs` was the host overlay staging implementation.
 It also adapts `ScreenSharePicker.tsx`: resets stale selection, records accepted
 settings, cancels pending submission safely, suppresses native STREAM_CLOSE/
 STREAM_UPDATE venmic ownership while a DASS lease owns audio, and skips native
@@ -457,7 +457,7 @@ in connection sink management, not only rendering. The inherited downstream
 sink implementation has not been traced; no network outcome is claimed.
 
 Next gate: user-driven native runtime phase ordering. The bounded observer in
-`scripts/discord-native-lifecycle-observer.js` subscribes only to selected event
+`archive/probes/discord-native-lifecycle-observer.js` subscribes only to selected event
 names and stores relative times, never event payloads. It does not patch capture,
 dispatch fake events or initiate sharing. Store-handler ordering and capture
 acceptance cannot be inferred solely from dispatcher subscriber timestamps;
@@ -629,7 +629,7 @@ inject into Equibop. The plugin adapter uses Bun; do not switch to pnpm.
 Pins: Equicord `e0e85c8d4f6dc73aac9368cf3f4b2200eac4d4b4`;
 Equibop `27219be3566589280c0c933b04753805381d3bc8`. Do not advance them incidentally.
 
-Existing read-only source probes in `scripts/`: `discord-live-probe.js`,
+Archived read-only source probes in `archive/probes/`: `discord-live-probe.js`,
 `discord-stream-ui-probe.js`, `discord-native-call-probe.js`,
 `discord-grid-probe.js`, `discord-player-shell-probe.js` and
 `discord-native-frame-probe.js`. These inspect loaded factory source, not runtime

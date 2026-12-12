@@ -43,6 +43,11 @@
 - [x] 7.3 Wire the updater to the built branch: `scripts/build-plugin.mjs` embeds `DASS_DEV_BRANCH` for `main` or an origin-known branch (release builds unchanged), and `plugins/dass/nativeUpdates.ts` fetches/builds the embedded branch for Dev updates instead of hardcoding `main`. Verify: a scratch build on a `dev` checkout (with `origin/dev` known) embeds `dev`, a normal `main` build still embeds `main`, and `bun test ./tests/plugin ./tests/release ./tests/installer` plus a clean `bun scripts/build-plugin.mjs` pass.
 - [x] 7.4 Update README, `docs/plugin.md`, `docs/releasing.md`, and `docs/change-logs.md` for `--branch` and the updater behavior, keeping verified-vs-intended separation (Windows execution still pending). Verify: docs state the default `main`, the `dev` updater behavior, and supported revisions without claiming Windows/GUI verification.
 
+## 8. Prerequisite recovery and repair
+
+- [x] 8.1 Offer exact WinGet packages only after an affirmative Windows prompt, recheck versions, and keep Linux link-only with GitHub download guidance.
+- [x] 8.2 Fetch before declaring an existing checkout current, rebuild and repeat target configuration without replacing DASS Updates. Cover stale cached refs with a local Git regression test.
+
 ## Workflow follow-up
 
 - Archive the change after the project's review requirements are satisfied.

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { parseVersion } from "./release-plan.mjs";
 
-export function changelogSection(changelog, version) {
+function changelogSection(changelog, version) {
     parseVersion(version);
     const sections = [...changelog.matchAll(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})\r?$/gm)];
     const matches = sections.filter(section => section[1] === version);
@@ -16,10 +16,6 @@ export function changelogSection(changelog, version) {
     // GitHub removes brackets/dots but preserves spaces as hyphens and literal hyphens.
     const anchor = `${version.replaceAll(".", "")}---${section[2]}`;
     return { body, anchor };
-}
-
-export function changelogEntry(changelog, version) {
-    return changelogSection(changelog, version).body;
 }
 
 export function releaseNotes({ version, component, repository, revision, equicordRevision, equibopRevision,

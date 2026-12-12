@@ -102,7 +102,7 @@ desktop/Equibop bundle builds against the existing pinned Equicord revision.
 No Rust source or protocol was changed; backend checks were not run for this
 client slice. Real-client acceptance remains unverified.
 
-While already in a call, paste the contents of `scripts/discord-live-probe.js`
+While already in a call, paste the contents of `archive/probes/discord-live-probe.js`
 into DevTools Console and send the resulting JSON string along with your Discord
 build number. No rebuild or Docker command is necessary for this probe.
 It inventories **already-loaded factory source** by stream-directory, watch and
@@ -135,7 +135,7 @@ and `35903`. That evidence establishes:
   a voice channel before calling `401843.Nl`. DASS must intercept before that
   handler, not just before its final native watch action.
 
-The updated `scripts/discord-stream-ui-probe.js` follows `321486` and `711589`,
+The updated `archive/probes/discord-stream-ui-probe.js` follows `321486` and `711589`,
 finds actual JSX callers of imported `402216.Ay` (not just re-exports), and finds
 loaded JSX renderers reading stream/participant state. It returns up to ten
 badge-placement and ten call-renderer excerpts, each at most 6,000 characters,
@@ -163,7 +163,7 @@ The returned graph identifies the requested surfaces more precisely:
 - `321486` confirms the spatial room's carousel preview and remains outside the
   requested normal call UI integration.
 
-`scripts/discord-native-call-probe.js` now reads only the five referenced
+`archive/probes/discord-native-call-probe.js` now reads only the five referenced
 factories `936520`, `340851`, `874739`, `802867` and `806931`, up to 16,000
 characters each. This avoids the exhausted graph output budget and retrieves
 the missing function starts/imports without scanning or running any modules.
@@ -192,14 +192,14 @@ account clearing, disable and call exit close the owning viewer. At most 64
 remote tiles are presented. This is a DASS-owned branch in the existing grid,
 not Discord's native StreamTile, Watch handler or full player; native
 focus/popout/zoom controls and remote voice-row LIVE remain unresolved.
-Real-client acceptance is still required. `scripts/discord-grid-probe.js` remains
+Real-client acceptance is still required. `archive/probes/discord-grid-probe.js` remains
 a read-only bounded probe of the two grid delegates.
 
 User feedback confirms the tile uses the intended grid space, local preview and
 LIVE presentation, but does not behave like Discord's real player. This is not
 full native-player acceptance or audio interoperability evidence. To investigate
 the actual shell and controls rather than restyling the substitute, run
-`scripts/discord-player-shell-probe.js` in client DevTools and return its JSON.
+`archive/probes/discord-player-shell-probe.js` in client DevTools and return its JSON.
 It reads the loaded `175203` tile wrapper, `163432` filmstrip, `51092` video
 renderer and `402216` badge factories only (24,000 characters each). It does not
 execute factories, load chunks, read runtime media or start sharing.
@@ -215,7 +215,7 @@ participants. `163432` likewise sorts by native user identity and renders
 a twenty-second incoming-video error timer keyed by native stream/user IDs.
 DASS must bypass those side effects as well as the Discord media-engine component.
 The real frame is imported from `272812`; the zoom provider and controls are
-`40056` and `117029`. `scripts/discord-native-frame-probe.js` reads those three
+`40056` and `117029`. `archive/probes/discord-native-frame-probe.js` reads those three
 loaded dependencies only, with the same 24,000-character per-factory bound,
 without executing modules or inspecting runtime media.
 

@@ -32,44 +32,26 @@ run the installer from that checkout. macOS SHALL be reported as unsupported.
 - **WHEN** the installer runs on a platform other than Linux or Windows
 - **THEN** it exits without cloning, building, or modifying any client, and states which platforms are supported
 
-### Requirement: Bun is checked first and missing Bun warns without installing it
+### Requirement: Build tools are checked before checkout
 
-Before cloning or building, the installer SHALL verify that Bun is present and
-meets the minimum supported version. If Bun is missing or too old, it SHALL
-warn the user to install Bun with instructions for their operating system and
-exit non-zero. It SHALL NOT install Bun automatically.
+The entrypoints SHALL check Bun >= 1.3.0, Git and Node >= 22 before
+cloning or updating. Only Windows SHALL offer WinGet, only for missing or
+outdated tools, and only explicit consent SHALL authorize installation.
 
-#### Scenario: Bun is not installed
+#### Scenario: Windows user accepts
 
-- **WHEN** Bun is not found on PATH
-- **THEN** the installer prints a warning naming Bun, gives the install instructions for the user's OS, exits non-zero, and has not cloned or updated the repository or modified any client
+- **WHEN** the user answers Yes to the listed packages
+- **THEN** PowerShell installs those exact packages with WinGet and rechecks the tools before proceeding
 
-#### Scenario: Bun is too old
+#### Scenario: No consent or installation not possible
 
-- **WHEN** the installed Bun version is below the minimum supported version
-- **THEN** the installer warns that Bun must be upgraded, shows the current and required versions and the per-OS instructions, and exits non-zero before building
+- **WHEN** a tool is required and the user declines, leaves the answer blank, requests a dry run, lacks WinGet, or installation fails
+- **THEN** the installer provides download guidance and stops before checkout or client changes, without installing anything unless explicitly authorized
 
-#### Scenario: Bun satisfies the version check
+#### Scenario: Missing or outdated tools on Linux
 
-- **WHEN** Bun is present at or above the minimum supported version
-- **THEN** the installer continues and reports the detected Bun version
-
-### Requirement: Other build prerequisites warn and stop
-
-The installer SHALL check the remaining prerequisites of the existing build
-(Git, and Node >= 22 as required by the build adapter) before building. A
-missing or too-old prerequisite SHALL produce a warning with per-OS install
-instructions and a non-zero exit, and SHALL NOT be installed automatically.
-
-#### Scenario: Git is missing
-
-- **WHEN** Git is not found on PATH
-- **THEN** the installer warns with the Git install instructions for the user's OS, exits non-zero, and does not clone, update, build, or modify any client
-
-#### Scenario: Node is too old
-
-- **WHEN** Node is present but older than major version 22
-- **THEN** the installer warns that Node >= 22 is required, exits non-zero, and does not start the build
+- **WHEN** any required tools are missing or too old
+- **THEN** the shell lists them together and stops with a GitHub link to official downloads without installing packages
 
 ### Requirement: Default installation directory is ~/Documents/alkalines-DASS
 
@@ -122,7 +104,7 @@ checkout, and an unsafe checkout SHALL stop the run untouched.
 #### Scenario: Re-run when already current
 
 - **WHEN** the existing checkout is already at the latest `origin/main`
-- **THEN** the installer reports it is up to date and proceeds to build from that checkout without rewriting it
+- **THEN** the installer fetches to verify freshness, rebuilds and, for a fully quit Discord Desktop target, reruns injection even if the source revision did not change
 
 #### Scenario: Checkout that cannot be safely updated is left untouched
 
@@ -143,7 +125,7 @@ checkout, and an unsafe checkout SHALL stop the run untouched.
 
 The installer SHALL build the client by initializing the pinned submodules and
 running the existing `bun scripts/build-plugin.mjs` adapter (Equicord
-`d4c6a3be8a2b40db5ff4342148aaa5912efce903`, Equibop
+`96c4bc842e6a35942754d246ed9f691896ceb21e`, Equibop
 `033422bb7431ea75791f003016613e9fb32cb464`). A failed build SHALL stop the
 install before any client is configured, and success requires the desktop and
 Equibop bundle entry points to exist under `<repo>/build/Equicord/dist`.
@@ -280,13 +262,11 @@ NOT claim GUI loading, capture, audio, or media compatibility as verified.
 - **WHEN** the build succeeds but client configuration cannot be completed (for example, no Equibop data directory exists)
 - **THEN** the output distinguishes the built bundle from the unconfigured client and gives the exact manual step, without reporting full success
 
-### Requirement: The installer handles no credentials and installs no prerequisites
+### Requirement: The installer handles no credentials and installs no Discord client
 
 The installer SHALL NOT extract or transmit Discord tokens, ask for or store
 DASS passwords, set the backend URL, or enable the plugin on the user's
-behalf. It SHALL NOT install Bun, Git, Node, Discord Desktop, or Equibop; an
-absent prerequisite or client is a warning with instructions, not an automatic
-installation.
+behalf. It SHALL NOT install Discord Desktop or Equibop.
 
 #### Scenario: Missing client is reported, not installed
 

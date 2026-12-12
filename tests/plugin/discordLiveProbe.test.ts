@@ -8,12 +8,12 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
-const probe = readFileSync(new URL("../../scripts/discord-live-probe.js", import.meta.url), "utf8");
-const presentationProbe = readFileSync(new URL("../../scripts/discord-stream-ui-probe.js", import.meta.url), "utf8");
-const nativeCallProbe = readFileSync(new URL("../../scripts/discord-native-call-probe.js", import.meta.url), "utf8");
-const gridProbe = readFileSync(new URL("../../scripts/discord-grid-probe.js", import.meta.url), "utf8");
-const playerShellProbe = readFileSync(new URL("../../scripts/discord-player-shell-probe.js", import.meta.url), "utf8");
-const nativeFrameProbe = readFileSync(new URL("../../scripts/discord-native-frame-probe.js", import.meta.url), "utf8");
+const probe = readFileSync(new URL("../../archive/probes/discord-live-probe.js", import.meta.url), "utf8");
+const presentationProbe = readFileSync(new URL("../../archive/probes/discord-stream-ui-probe.js", import.meta.url), "utf8");
+const nativeCallProbe = readFileSync(new URL("../../archive/probes/discord-native-call-probe.js", import.meta.url), "utf8");
+const gridProbe = readFileSync(new URL("../../archive/probes/discord-grid-probe.js", import.meta.url), "utf8");
+const playerShellProbe = readFileSync(new URL("../../archive/probes/discord-player-shell-probe.js", import.meta.url), "utf8");
+const nativeFrameProbe = readFileSync(new URL("../../archive/probes/discord-native-frame-probe.js", import.meta.url), "utf8");
 
 test("live probe reads factory source without invoking factories or runtime exports", () => {
     const sidebar = new Function('throw new Error("Never execute"); f=em.useCallback(()=>{(0,vT.A)(_,n.id,o)},[_,n.id,o]),I=c.find(e=>e.ownerId===d?.id); render({streamActive:null!=I});');

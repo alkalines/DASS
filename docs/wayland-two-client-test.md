@@ -85,22 +85,9 @@ Equibop Developer Options as the custom Equicord location. Fully quit/restart
 Equibop, then enable DASS in Equicord Plugins. No Discord injection is required.
 Copying loose plugin TypeScript files does not install this integration.
 
-The publisher requires the custom Equibop host capture bridge. Stock installed
-Equibop will visibly fail publisher preparation; the plugin bundle cannot add a
-host renderer bridge by itself. The staging script preserves the pinned upstream
-checkout and adapts a separate host checkout:
-
-```sh
-# DASS repository root
-bun scripts/stage-equibop-capture.mjs
-```
-
-Follow the host prerequisites/build workflow in [plugin.md](plugin.md), using
-**build/Equibop**, not vendor/Equibop, for this adapted host. Its existing Bun lock
-and dependencies must be checked before installation/build; do not install system
-packages automatically, switch package managers, disable the sandbox, or treat
-missing venmic warnings as successful share-audio support. A current packaged
-custom host for this increment is not claimed built or GUI-tested here.
+The old custom-host staging procedure targeted Equibop 3.3.2 and is
+archived. Use the [current client setup](plugin.md#one-command-installation).
+Missing venmic warnings do not establish share-audio support.
 
 First use the existing **Test local capture (no transport)** control on the
 publisher to verify the installed Wayland picker, cancellation and optional audio.

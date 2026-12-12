@@ -699,29 +699,31 @@ have replaced the file being run.
 What the installer does, in order:
 
 1. **Prerequisites first.** Bun (>= 1.3.0; tested with 1.4.5), Git, and
-   Node >= 22 are checked before anything is cloned, updated, built, or
-   written. A missing or too-old prerequisite stops the run with per-OS
-   install instructions (for Bun: `curl -fsSL https://bun.sh/install | bash`
-   on Linux, `powershell -c "irm bun.sh/install.ps1 | iex"` on Windows,
-   re-verified against the Bun installation docs on 2026-12-07). Nothing
-   is installed automatically.
+   Node >= 22 are checked before cloning or updating. Linux lists all missing
+   or outdated tools and links to [Linux build tools](#linux-build-tools).
+   Windows offers to install only the listed packages with WinGet. Enter
+   `Y` or `Yes` to proceed. Enter or `No` stops without installing anything.
+   If WinGet is unavailable, use the printed download links. The installer
+   checks versions again after installation. If a tool still isn't found,
+   reopen PowerShell, check your PATH and rerun. Dry runs never install tools.
 2. **Clone or self-update.** The entrypoint clones
    `https://github.com/alkalines/DASS.git` into the install directory when
    absent, or fetch/fast-forwards an existing clean checkout, for the
-   selected branch (`pull --ff-only`, no merge/reset/stash), refreshes the
+   selected branch (fast-forward only, no merge commits/reset/stash), refreshes the
    pinned submodules, and reports the cloned or previous -> new revision.
    The branch defaults to `main`; `--branch <name>` (or
    `DASS_INSTALL_BRANCH`) selects another branch such as `dev`, and the
-   same clean-checkout rules apply to it. This is
-   the update path: re-running the same command updates the checkout (and
-   the installer code) itself. A checkout that is unrelated, not a git
-   checkout root, a different remote, dirty, diverged, or not on `main`
+   same clean-checkout rules apply to it. **To repair Equicord after a Discord
+   update**, fully quit Discord and rerun the same command. It fetches even
+   when the cached revision looks current, rebuilds, and runs the injector
+   again. This works independently of in-client DASS Updates. An unrelated
+   directory, wrong remote, dirty or diverged tree, or wrong branch
    stops the run untouched with the reason; a failed fetch (for example,
    offline) does the same and names `--no-update`, which builds the
    existing checkout as-is and reports its revision. Direct
    `bun scripts/install.mjs` runs never pull unless `--update` is passed.
 3. **Build through the existing adapter.** The installer runs
-   `bun scripts/build-plugin.mjs` unchanged (Equicord
+   `bun scripts/build-plugin.mjs` (Equicord
    `96c4bc842e6a35942754d246ed9f691896ceb21e` 1.15.22.1, Equibop
    `033422bb7431ea75791f003016613e9fb32cb464` 3.3.6) and verifies
    `build/Equicord/dist/desktop/patcher.js` and
@@ -754,7 +756,7 @@ What the installer does, in order:
    bundle path, and applied configuration, plus the remaining manual
    steps: fully quit and restart the client, enable **DASS** in
    Equicord -> Plugins, and set the backend URL in the plugin settings.
-   The installer never installs Bun/Git/Node or a client, never enables
+   The installer never installs a Discord client, never enables
    the plugin toggle, never sets the backend URL, and handles no
    credentials.
 
@@ -813,6 +815,14 @@ acceptance runs, the installer keeps the documented `bun run inject` flow
 and reports only that the injector ran. Build success alone does not
 verify GUI loading, capture, audio, or media on any platform.
 
+### Linux build tools
+
+Install the tools listed by the installer using your distribution's packages
+or the official instructions: [Git](https://git-scm.com/download/linux),
+[Node.js 22 or newer](https://nodejs.org/en/download), and
+[Bun 1.3.0 or newer](https://bun.sh/docs/installation). Open a new terminal
+and rerun the [one-command installer](#one-command-installation).
+
 ## Build DASS for Equicord and Equibop
 
 Launching `vendor/Equibop` alone uses its default Equicord bundle, which does
@@ -846,7 +856,7 @@ each staged TypeScript file explicitly.
 Equibop 3.3.3 changes the picker, venmic and installed `getDisplayMedia` wrapper,
 including a `STREAM_UPDATE_SETTINGS` dispatch after capture. DASS capture consent,
 ordinary voice independence and absence of Discord media/thumbnail leakage need
-fresh runtime acceptance. The legacy `scripts/stage-equibop-capture.mjs` remains
+fresh runtime acceptance. The archived `archive/legacy/equibop-capture/stage-equibop-capture.mjs` remains
 pinned to 3.3.2 and intentionally rejects the new host; it is not part of the
 current plugin build or installation path.
 

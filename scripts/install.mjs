@@ -364,12 +364,7 @@ export function executeCheckoutPlan(directory, classification, { noUpdate = fals
     if (classification.action === "use-as-is") {
         return { outcome: "use-as-is", previousRevision: revisionOf(directory), newRevision: revisionOf(directory) };
     }
-    if (classification.action === "current") {
-        const revision = revisionOf(directory);
-        refreshSubmodules(directory);
-        return { outcome: "current", previousRevision: revision, newRevision: revisionOf(directory) };
-    }
-    // fast-forward or update (relation to origin/main unknown until fetching)
+    // A matching remote-tracking ref only describes the last fetch.
     const previousRevision = revisionOf(directory);
     const fetchResult = spawnSync("git", ["-C", directory, "fetch", "origin", branch], { encoding: "utf8", stdio: "inherit" });
     if (fetchResult.error || fetchResult.status !== 0) {
@@ -393,7 +388,7 @@ export function executeCheckoutPlan(directory, classification, { noUpdate = fals
     if (updatedClassification.action !== "fast-forward") {
         throw new InstallerError(`Refusing to touch ${directory}: ${updatedClassification.reason}. Nothing was changed.`);
     }
-    runCheckedInstallerCommand("git", ["pull", "--ff-only", "origin", branch], directory, "Fast-forwarding the checkout (git pull --ff-only)");
+    runCheckedInstallerCommand("git", ["merge", "--ff-only", "FETCH_HEAD"], directory, "Fast-forwarding the checkout");
     refreshSubmodules(directory);
     return { outcome: "updated", previousRevision, newRevision: revisionOf(directory) };
 }
@@ -631,7 +626,7 @@ function planActionText(classification, { noUpdate, bootstrapped, updateRequeste
     if (classification.action === "refuse") return `refuse (nothing would be changed): ${classification.reason}`;
     if (classification.action === "clone") return `clone ${REPOSITORY_URL} (${branch}) into the install directory, refresh submodules, then build`;
     if (classification.action === "fast-forward") return `fetch origin/${branch} and fast-forward the clean checkout (${classification.reason}), refresh submodules, then build`;
-    if (classification.action === "current") return `report the checkout current (${classification.reason}), refresh submodules, then build`;
+    if (classification.action === "current") return `fetch origin/${branch} even though the cached revision looks current; fast-forward if behind, refresh submodules, then build`;
     if (classification.action === "update") return `fetch origin/${branch}, fast-forward if behind (or report current), refresh submodules, then build`;
     if (bootstrapped) return `validate the checkout the entrypoint prepared and build it as-is (${classification.reason})`;
     if (noUpdate) return `skip fetch/pull and build the existing checkout as-is (${classification.reason})`;

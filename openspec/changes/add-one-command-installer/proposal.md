@@ -19,13 +19,9 @@ the bundle is produced.
 - Add a one-command installer with one entrypoint per supported platform:
   - Linux (terminal): `curl -fsSL https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.sh | sh`
   - Windows (PowerShell): `irm https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.ps1 | iex`
-- The entrypoints fail fast on prerequisites before cloning or building:
-  - If Bun is not installed (or is too old), print a warning with the
-    install instructions for the user's operating system and stop. The
-    installer never installs Bun automatically.
-  - Git, and Node >= 22 (required by the existing build adapter), are checked
-    the same way: warn with per-OS instructions, never auto-install host
-    packages.
+- Check Bun >= 1.3.0, Git and Node >= 22 before cloning or building.
+  Offer WinGet for missing or obsolete tools only after explicit Windows
+  consent. Linux links to the GitHub guide with official downloads.
 - The command is standalone: the user does **not** clone the repository
   first. The fetched entrypoint checks prerequisites, then ensures the
   repository itself — cloning `https://github.com/alkalines/DASS.git` when
@@ -43,7 +39,7 @@ the bundle is produced.
   stops the run untouched (see the re-run rule below).
 - After cloning/updating, the installer initializes the pinned submodules and
   builds the client by reusing the existing `bun scripts/build-plugin.mjs`
-  adapter (pinned Equicord `d4c6a3be8a2b40db5ff4342148aaa5912efce903` 1.15.20.0
+  adapter (pinned Equicord `96c4bc842e6a35942754d246ed9f691896ceb21e` 1.15.22.1
   and Equibop `033422bb7431ea75791f003016613e9fb32cb464` 3.3.6). No new build
   path, loose-plugin copying, or downloaded bundle is introduced.
 - After a successful build the installer configures the client appropriate to
@@ -77,7 +73,7 @@ the bundle is produced.
 
 Not in scope for this change:
 
-- Installing or updating Bun, Git, Node, Discord Desktop, or Equibop itself.
+- Installing Discord Desktop or Equibop, or silently installing tools.
 - macOS support (no documented Equibop/Discord acceptance path yet).
 - Enabling the DASS plugin toggle, setting the backend URL, or any
   login/account setup — these stay in-client steps.
@@ -110,7 +106,7 @@ Not in scope for this change:
   of the repository checkout, then hand-off), `scripts/install.mjs` (shared
   build/configure logic runnable by Bun from the updated checkout), plus
   installer tests under `tests/` (following the existing `bun:test` layout).
-- **Reused unchanged:** `scripts/build-plugin.mjs` and its pinned Equicord pin,
+- **Reused:** `scripts/build-plugin.mjs` and its pinned Equicord revision,
   `tooling/equicord/bun.lock`, submodule pins in `.gitmodules` /
   `vendor/Equicord` and `vendor/Equibop`, and the `bun run inject` flow from
   the build checkout.

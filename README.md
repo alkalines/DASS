@@ -9,7 +9,8 @@ needs the DASS client.
 
 ## Install the client
 
-No prior clone is needed — paste one command:
+Install Discord Desktop (Windows) or Equibop (Linux), then fully quit it,
+including the tray icon. No DASS checkout needed. Paste one command:
 
 Linux (terminal):
 
@@ -36,11 +37,14 @@ embed that branch for in-client Dev updates. On Linux, options for the piped for
 `--` (for example `| sh -s -- --dry-run`); the Windows `irm | iex` form
 cannot take arguments, so download the script to pass options there.
 
-Bun is a prerequisite (≥ 1.3.0, alongside Git and Node ≥ 22): if anything
-is missing, the installer stops with per-OS instructions instead of
-installing it for you — on Linux that is
-`curl -fsSL https://bun.sh/install | bash`, on Windows
-`powershell -c "irm bun.sh/install.ps1 | iex"`.
+The build needs Git, Node.js ≥ 22 and Bun ≥ 1.3.0. Windows lists missing
+or outdated tools and asks before using WinGet. **No** (the default) stops
+without installing anything. Linux points to the [official downloads](docs/plugin.md#linux-build-tools).
+
+**Discord update removed Equicord?** Quit Discord and rerun the same
+command. It fetches the latest source, rebuilds and runs the injector
+again, even if DASS was already current. Select your Discord installation
+when prompted. This repair path complements DASS Updates.
 
 Cautious alternative: download `scripts/install.sh` or
 `scripts/install.ps1`, inspect it, and run the local file, or run it from a

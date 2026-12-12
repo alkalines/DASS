@@ -8,7 +8,7 @@ current tree:
 - Manual installation today is `git submodule update --init --recursive` then
   `bun scripts/build-plugin.mjs` from the repository root (`docs/plugin.md`,
   "Build DASS for Equicord and Equibop"). The adapter pins Equicord
-  `d4c6a3be8a2b40db5ff4342148aaa5912efce903`, refuses unrelated edits in its
+  `96c4bc842e6a35942754d246ed9f691896ceb21e`, refuses unrelated edits in its
   `build/Equicord` checkout, builds `--disable-updater --standalone`, and
   verifies the desktop (`patcher.js`) and Equibop (`main.js`) bundles contain
   DASS before printing "select this directory in Developer Options".
@@ -51,8 +51,7 @@ current tree:
 - Auto-installing Bun, Git, Node, Discord, or Equibop; managing the backend;
   enabling the plugin toggle; setting the backend URL (see proposal scope).
 - An uninstaller, a signed/checksummed installer release pipeline, or macOS.
-- Any change to `scripts/build-plugin.mjs`, the submodule pins, the plugin,
-  or the backend.
+- Changing the submodule pins or backend as part of installation.
 
 ## Decisions
 
@@ -112,23 +111,25 @@ not exist until a release ships) and GitHub Pages (new infra for two small
 files). Both are follow-ups; pinning/checksumming the entrypoints is recorded
 in the proposal as future hardening, not v1.
 
-### 3. Prerequisites: Bun floor 1.3.0, Node >= 22, no auto-install anywhere
+### 3. Prerequisites: platform-specific recovery before checkout
 
 - Bun: hard minimum 1.3.0 (the upstream Equibop floor) with a warning when
   missing/too old; the tested version (1.4.5) is named in the message as the
-  known-good version, not enforced as an exact pin. Missing-Bun text per OS:
-  Linux `curl -fsSL https://bun.sh/install | bash`, Windows
-  `powershell -c "irm bun.sh/install.ps1 | iex"` — to be re-verified against
-  current Bun docs during implementation.
+  known-good version, not enforced as an exact pin.
 - Git: presence required (clone/self-update + submodules); no version floor
   beyond a parseable `git --version`.
 - Node: major >= 22, mirroring the adapter's own check, so the failure is
   reported by the installer before the adapter would.
 
 Entrypoints check all three before cloning **or updating** (Git is required
-for both); `install.mjs` re-checks when run directly. Nothing is installed on
-the user's behalf — consistent with the project rule against silently
-installing host packages.
+for both); `install.mjs` re-checks the tools. Linux links to the GitHub
+guide with official downloads. PowerShell uses a native default-No prompt
+before invoking WinGet with exact package IDs, then refreshes PATH and
+checks again. Dry runs never install tools. No prompt runtime is required.
+
+On repair, fetch even if HEAD matches the cached remote ref. Fast-forward
+to the fetched revision if behind, rebuild and run the selected configuration
+again. This supplements the in-client updater when Discord loses injection.
 
 ### 4. Install directory and self-update: the bootstrap clones or updates, never clobbers
 

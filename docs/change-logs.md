@@ -17,9 +17,10 @@ published. See the [release guide](releasing.md#changelog-and-release-notes).
   and Windows
   (`irm https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.ps1 | iex`)
   commands clone or self-update DASS into `~/Documents/alkalines-DASS`,
-  check Bun/Git/Node prerequisites without installing them, build through
-  the pinned adapter, and configure Equibop on Linux or inject Discord
-  Desktop on Windows. The branch defaults to `main` and `--branch <name>`
+  offer missing build tools through WinGet with consent on Windows or
+  link to Linux downloads, then configure Equibop or inject Discord Desktop.
+  Rerun after a Discord update to fetch, rebuild and reinject even when
+  the cached revision looks current. The branch defaults to `main` and `--branch <name>`
   selects another; builds of branches known to origin embed that branch
   for in-client Dev updates. See the
   [plugin guide](plugin.md#one-command-installation).

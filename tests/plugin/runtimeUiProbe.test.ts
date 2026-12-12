@@ -7,7 +7,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-const probe = readFileSync(new URL("../../scripts/discord-dass-runtime-ui-probe.js", import.meta.url), "utf8");
+const probe = readFileSync(new URL("../../archive/probes/discord-dass-runtime-ui-probe.js", import.meta.url), "utf8");
 
 function runProbe(patcher = {}, exports = {}) {
     const host = { Webpack: { wreq: { m: { "540462": function originalFactory() {}, "848362": function nativeMenu() {} },

@@ -9,6 +9,7 @@ import {
     classifyCheckout,
     collectCheckoutFacts,
     equibopCandidateDirectories,
+    executeCheckoutPlan,
     hasRunningProcess,
     isBunVersionSupported,
     isDassRemoteUrl,
@@ -233,6 +234,24 @@ describe("checkout classification (pure helper)", () => {
 });
 
 describe("checkout classification from real git facts", () => {
+    test("repair fetches new commits even when HEAD matches cached origin/main", () => {
+        const upstream = makeCheckout();
+        const checkout = makeTempDirectory();
+        git(checkout, "clone", "--quiet", upstream, ".");
+        const official = "https://github.com/alkalines/DASS.git";
+        git(checkout, "remote", "set-url", "origin", official);
+        git(checkout, "config", `url.${upstream}.insteadOf`, official);
+        writeFileSync(join(upstream, "tracked.txt"), "updated\n");
+        git(upstream, "-c", "user.email=test@example.invalid", "-c", "user.name=Test", "commit", "-am", "update");
+
+        const cached = classifyCheckout(collectCheckoutFacts(checkout));
+        expect(cached.action).toBe("current");
+        expect(executeCheckoutPlan(checkout, cached).outcome).toBe("updated");
+        expect(readFileSync(join(checkout, "tracked.txt"), "utf8")).toBe("updated\n");
+        const refreshed = classifyCheckout(collectCheckoutFacts(checkout));
+        expect(executeCheckoutPlan(checkout, refreshed).outcome).toBe("current");
+    });
+
     test("clean checkout at origin/main classifies as current", () => {
         const directory = makeCheckout();
         const facts = collectCheckoutFacts(directory);

@@ -11,7 +11,7 @@ it (for example: Invoke-WebRequest <url> -OutFile install.ps1, review it,
 then run .\install.ps1). A local checkout run behaves the same way.
 
 What this bootstrap does, before any build starts:
-  1. Checks Bun (>= 1.3.0), Git, and Node (>= 22). It never installs them.
+  1. Checks Bun (>= 1.3.0), Git, and Node (>= 22). Offers WinGet with consent.
   2. Clones https://github.com/alkalines/DASS.git into the install
      directory when absent, or fast-forwards an existing clean checkout
      of the selected branch (default `main`; -Branch <name>) (fetch +
@@ -55,7 +55,7 @@ Usage: install.ps1 [-Dir <path>] [-Target <value>] [-NoUpdate] [-DryRun] [-Help]
 
 Standalone bootstrap for the DASS one-command installer (Windows). It checks
 prerequisites, clones or updates the repository, then runs the installer
-from that checkout. It never installs Bun, Git, or Node for you.
+from that checkout. Only an explicit Yes authorizes WinGet installation.
 
 Options:
   -Dir <path>        Checkout directory (default:
@@ -79,21 +79,27 @@ to use -Dir, -Target, -NoUpdate, or -DryRun. Re-running the one-command
 form updates the installed checkout itself (unless -NoUpdate is passed).
 '@
 
-function Show-PrerequisiteWarning {
-    param([string]$Message, [string]$Instructions)
-    Write-Host "Warning: $Message"
-    Write-Host $Instructions
-}
-
-function Get-VersionParts {
-    param([string]$VersionText)
-    $parts = ($VersionText.Trim() -split '\.')
-    $numbers = @()
-    foreach ($part in $parts) {
-        try { $numbers += [int]$part } catch { $numbers += 0 }
+function Get-MissingTools {
+    $tools = @(
+        @{ Command = 'bun'; Id = 'Oven-sh.Bun'; Minimum = $script:MinimumBunVersion; Url = 'https://bun.sh/docs/installation' }
+        @{ Command = 'git'; Id = 'Git.Git'; Url = 'https://git-scm.com/download/win' }
+        @{ Command = 'node'; Id = 'OpenJS.NodeJS.LTS'; Minimum = "$($script:MinimumNodeMajor).0.0"; Url = 'https://nodejs.org/en/download' }
+    )
+    foreach ($tool in $tools) {
+        $version = 'not found'
+        if (Get-Command $tool.Command -CommandType Application -ErrorAction SilentlyContinue) {
+            $version = (& $tool.Command --version 2>$null) -join ''
+            if ($LASTEXITCODE -eq 0 -and $version -match '^(?:git version |v)?(\d+\.\d+\.\d+)') {
+                if (-not $tool.Minimum -or [version]$Matches[1] -ge [version]$tool.Minimum) {
+                    Write-Host "  $($tool.Command): $version"
+                    continue
+                }
+            }
+        }
+        $required = if ($tool.Minimum) { " >= $($tool.Minimum)" } else { '' }
+        Write-Host "  Required: $($tool.Command)$required ($version) - $($tool.Id) - $($tool.Url)"
+        $tool
     }
-    while ($numbers.Count -lt 3) { $numbers += 0 }
-    return $numbers
 }
 
 function Invoke-GitCapture {
@@ -246,37 +252,6 @@ if (-not $isWindowsHost) {
     throw 'The DASS one-command installer for Windows must run in PowerShell on Windows. On Linux, use scripts/install.sh in a terminal instead.'
 }
 
-# --- Prerequisites (before any clone, update, or build) --------------------
-
-if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
-    Show-PrerequisiteWarning 'Bun was not found on PATH.' "DASS requires Bun >= $($script:MinimumBunVersion) (tested with $($script:TestedBunVersion)). This installer will not install Bun automatically. Install Bun in PowerShell with: powershell -c `"irm bun.sh/install.ps1 | iex`" (requires Windows 10 1809 or newer; https://bun.sh/docs/installation)"
-    throw 'Bun prerequisite missing (see warning above).'
-}
-$bunVersion = ((& bun --version | Select-Object -First 1) -join '').Trim()
-$bunParts = Get-VersionParts $bunVersion
-if ($bunParts[0] -lt 1 -or ($bunParts[0] -eq 1 -and $bunParts[1] -lt 3)) {
-    Show-PrerequisiteWarning "Bun $bunVersion is too old; DASS requires Bun >= $($script:MinimumBunVersion) (tested with $($script:TestedBunVersion))." 'Install Bun in PowerShell with: powershell -c "irm bun.sh/install.ps1 | iex" (requires Windows 10 1809 or newer; https://bun.sh/docs/installation)'
-    throw 'Bun version prerequisite not met (see warning above).'
-}
-Write-Host "Bun $bunVersion found (>= $($script:MinimumBunVersion))."
-
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Show-PrerequisiteWarning 'Git was not found on PATH.' 'DASS requires Git to clone or update the repository and its pinned submodules. This installer will not install Git automatically. Install Git for Windows from https://git-scm.com/download/win'
-    throw 'Git prerequisite missing (see warning above).'
-}
-
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Show-PrerequisiteWarning 'Node.js was not found on PATH.' "The DASS build adapter requires Node >= $($script:MinimumNodeMajor). This installer will not install Node automatically. Install Node.js $($script:MinimumNodeMajor) or newer from https://nodejs.org/en/download (or winget install OpenJS.NodeJS.LTS)."
-    throw 'Node prerequisite missing (see warning above).'
-}
-$nodeVersion = ((& node --version | Select-Object -First 1) -join '').Trim()
-$nodeParts = Get-VersionParts ($nodeVersion.TrimStart('v'))
-if ($nodeParts[0] -lt $script:MinimumNodeMajor) {
-    Show-PrerequisiteWarning "Node $nodeVersion is too old; the DASS build adapter requires Node >= $($script:MinimumNodeMajor)." "Install Node.js $($script:MinimumNodeMajor) or newer from https://nodejs.org/en/download (or winget install OpenJS.NodeJS.LTS)."
-    throw 'Node version prerequisite not met (see warning above).'
-}
-Write-Host "Node $nodeVersion and Git found."
-
 # --- Install directory ------------------------------------------------------
 
 $installDir = $Dir
@@ -304,26 +279,50 @@ if ($branchName -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or $branchName.Contai
 }
 Write-Host "Branch: $branchName"
 
-$skipUpdate = [bool]$NoUpdate
+Write-Host "Checking build tools (tested with Bun $script:TestedBunVersion)..."
+$missing = @(Get-MissingTools)
+if ($missing.Count) {
+    if ($DryRun) { throw 'Dry run: install the required tools listed above before continuing. Nothing was installed.' }
+    if (-not (Get-Command winget -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw 'WinGet is unavailable. Use the download links above, reopen PowerShell and run this command again.'
+    }
+    $answer = Read-Host "Install or update $($missing.Id -join ', ') with WinGet? [y/N]"
+    if ($answer -notmatch '^\s*y(es)?\s*$') {
+        throw 'Installation declined. Use the links above and rerun when ready.'
+    }
+    foreach ($tool in $missing) {
+        & winget install --exact --id $tool.Id --source winget
+        if ($LASTEXITCODE -ne 0) {
+            throw "WinGet failed for $($tool.Id) (exit $LASTEXITCODE). See $($tool.Url) and rerun after installing."
+        }
+    }
+    # Keep session-only tools and include paths registered by the installers.
+    $env:Path = @($env:Path, [Environment]::GetEnvironmentVariable('Path', 'Machine'),
+        [Environment]::GetEnvironmentVariable('Path', 'User')) -join [IO.Path]::PathSeparator
+    if (@(Get-MissingTools).Count) {
+        throw 'Required tools are still unavailable. Reopen PowerShell, check PATH and run the command again.'
+    }
+}
+
+$skipUpdate = $NoUpdate -or $env:DASS_INSTALL_REEXECUTED -eq '1'
 $classification = Get-CheckoutClassification $installDir $skipUpdate $branchName
 
 # --- Dry run: print the plan, change nothing --------------------------------
 
 if ($DryRun) {
     Write-Host "`nDry run - resolved plan (nothing on disk will be changed):"
-    Write-Host "  Prerequisites: Bun $bunVersion, Git present, Node $nodeVersion."
     switch ($classification.Action) {
         'clone' {
             Write-Host "  Checkout: clone $($script:RepositoryUrl) ($branchName) into $installDir, refresh submodules, then hand off to scripts\install.mjs from that checkout."
         }
         'fast-forward' {
-            Write-Host "  Checkout: fetch origin/main and fast-forward the clean checkout in $installDir ($($classification.Reason)), refresh submodules, then hand off to scripts\install.mjs."
+            Write-Host "  Checkout: fetch origin/$branchName and fast-forward the clean checkout in $installDir ($($classification.Reason)), refresh submodules, then hand off to scripts\install.mjs."
         }
         'current' {
-            Write-Host "  Checkout: report $installDir current ($($classification.Reason) at $($classification.Revision)), refresh submodules, then hand off to scripts\install.mjs."
+            Write-Host "  Checkout: fetch origin/$branchName even though the cached revision looks current; fast-forward if behind, refresh submodules, then rebuild."
         }
         'update' {
-            Write-Host "  Checkout: fetch origin/main and fast-forward $installDir if behind (or report it current), refresh submodules, then hand off to scripts\install.mjs."
+            Write-Host "  Checkout: fetch origin/$branchName and fast-forward $installDir if behind (or report it current), refresh submodules, then hand off to scripts\install.mjs."
         }
         'use-as-is' {
             Write-Host "  Checkout: skip fetch/pull and build the existing checkout as-is (--no-update, revision $($classification.Revision))."
@@ -354,10 +353,7 @@ switch ($classification.Action) {
     'use-as-is' {
         Write-Host "Using the existing checkout as-is (--no-update) at revision $($classification.Revision)."
     }
-    'current' {
-        Refresh-Submodules $installDir
-        Write-Host "Checkout in $installDir is already up to date at revision $($classification.Revision)."
-    }
+    'current' { }
     'fast-forward' { }
     'update' { }
     'refuse' {
@@ -370,11 +366,11 @@ switch ($classification.Action) {
     }
 }
 
-if ($classification.Action -eq 'fast-forward' -or $classification.Action -eq 'update') {
+if ($classification.Action -in 'current', 'fast-forward', 'update') {
     $previousRevision = $classification.Revision
     & git -C $installDir fetch origin $branchName
     if ($LASTEXITCODE -ne 0) {
-        throw 'Self-update failed: fetching the latest main did not succeed (for example, there is no network connection). Nothing was built. Re-run with -NoUpdate to proceed with the existing checkout as-is.'
+        throw "Self-update failed: fetching $branchName failed. Nothing was built. Re-run with -NoUpdate to use the existing checkout."
     }
     $classification = Get-CheckoutClassification $installDir $skipUpdate $branchName
     if ($classification.Action -eq 'current') {
@@ -382,7 +378,7 @@ if ($classification.Action -eq 'fast-forward' -or $classification.Action -eq 'up
         $currentRevision = Invoke-GitCapture $installDir @('rev-parse', 'HEAD')
         Write-Host "Checkout in $installDir is already up to date at revision $currentRevision."
     } elseif ($classification.Action -eq 'fast-forward') {
-        & git -C $installDir pull --ff-only origin $branchName
+        & git -C $installDir merge --ff-only FETCH_HEAD
         if ($LASTEXITCODE -ne 0) {
             throw "Fast-forwarding $installDir failed; local $branchName and origin/$branchName may have diverged. Nothing was merged. Resolve this, or re-run with -NoUpdate to build the existing checkout as-is."
         }
@@ -426,6 +422,11 @@ if (-not $env:DASS_INSTALL_REEXECUTED -and $scriptPath -and (Test-Path $scriptPa
 
 # --- Hand off to the shared installer in the updated checkout ---------------
 
-$env:DASS_INSTALL_BOOTSTRAPPED = '1'
-& bun (Join-Path $installDir 'scripts\install.mjs') @forwardArgs
-if ($LASTEXITCODE -ne 0) { throw "The DASS installer exited with code $LASTEXITCODE." }
+$previousBootstrap = $env:DASS_INSTALL_BOOTSTRAPPED
+try {
+    $env:DASS_INSTALL_BOOTSTRAPPED = '1'
+    & bun (Join-Path $installDir 'scripts\install.mjs') @forwardArgs
+    if ($LASTEXITCODE -ne 0) { throw "The DASS installer exited with code $LASTEXITCODE." }
+} finally {
+    $env:DASS_INSTALL_BOOTSTRAPPED = $previousBootstrap
+}

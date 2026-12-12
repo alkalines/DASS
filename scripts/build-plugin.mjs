@@ -11,15 +11,22 @@ const rootDirectory = fileURLToPath(new URL("../", import.meta.url));
 const vendorDirectory = join(rootDirectory, "vendor/Equicord");
 const checkoutDirectory = join(rootDirectory, "build/Equicord");
 
-function run(command, args, directory = checkoutDirectory, capture = false) {
+function run(command, args, directory = checkoutDirectory, capture = false, label = command) {
     const result = spawnSync(command, args, {
         cwd: directory,
         encoding: "utf8",
-        stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit"
+        maxBuffer: 16 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "pipe"]
     });
     if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed.`);
-    return result.stdout?.trim();
+    if (result.status !== 0) {
+        // Stages stay quiet on success; surface their diagnostics only on failure.
+        for (const output of [result.stdout, result.stderr]) {
+            if (output) process.stderr.write(output.endsWith("\n") ? output : output + "\n");
+        }
+        throw new Error(`${label} failed.`);
+    }
+    return capture ? result.stdout?.trim() : undefined;
 }
 
 function digest(contents) {
@@ -50,18 +57,17 @@ try {
         throw new Error("Equicord requires Node >=22 for its build script.");
     }
 
-    if (!existsSync(join(vendorDirectory, "package.json"))) {
-        throw new Error("Initialize vendor/Equicord with git submodule update --init --recursive before building.");
-    }
-    if (run("git", ["rev-parse", "HEAD"], vendorDirectory, true) !== EQUICORD_REVISION) {
-        throw new Error("vendor/Equicord has a different revision. The build requires the reviewed Equicord pin.");
-    }
     if (existsSync(checkoutDirectory) && run("git", ["rev-parse", "HEAD"], checkoutDirectory, true) !== EQUICORD_REVISION) {
         const backupDirectory = join(mkdtempSync(join(rootDirectory, "build/Equicord-backup-")), "Equicord");
         renameSync(checkoutDirectory, backupDirectory);
         console.log(`Preserved the previous Equicord checkout in ${backupDirectory}`);
     }
     if (!existsSync(checkoutDirectory)) {
+        // The vendor submodule is only needed to create the checkout, and the
+        // switch below pins it; an existing checkout at the pin needs neither.
+        if (!existsSync(join(vendorDirectory, "package.json"))) {
+            throw new Error("Initialize vendor/Equicord with git submodule update --init --recursive before building.");
+        }
         mkdirSync(join(rootDirectory, "build"), { recursive: true });
         run("git", ["clone", "--no-hardlinks", "--no-checkout", vendorDirectory, checkoutDirectory], rootDirectory);
         run("git", ["switch", "--detach", EQUICORD_REVISION]);
@@ -90,7 +96,7 @@ try {
     if (upstreamManifest.status !== 0) throw new Error("Cannot read pinned Equicord manifest.");
     const originalManifest = upstreamManifest.stdout;
     const previousAdapterManifest = originalManifest.replace('"link:packages/discord-types"', '"file:packages/discord-types"');
-    const adaptedManifest = adaptEquicordManifest(originalManifest, readFileSync(join(vendorDirectory, "pnpm-workspace.yaml"), "utf8"));
+    const adaptedManifest = adaptEquicordManifest(originalManifest, readFileSync(join(checkoutDirectory, "pnpm-workspace.yaml"), "utf8"));
     const manifestPath = join(checkoutDirectory, "package.json");
     const currentManifest = readFileSync(manifestPath, "utf8");
     if (currentManifest !== originalManifest && currentManifest !== previousAdapterManifest && currentManifest !== adaptedManifest) {
@@ -173,11 +179,12 @@ try {
     }
     writeFileSync(markerPath, JSON.stringify(currentHashes, null, 2) + "\n");
 
-    run("bun", ["install", "--frozen-lockfile", "--ignore-scripts"]);
+    run("bun", ["install", "--frozen-lockfile", "--ignore-scripts"], checkoutDirectory, false, "Dependency install");
     // Upstream oxlint skips gitignored src/userplugins during directory walks; explicit paths are linted.
-    run("bun", ["run", "lint", ...sourceFiles.filter(name => /\.tsx?$/.test(name)).map(name => `src/userplugins/dass/${name}`)]);
-    run("bun", ["run", "testTsc", "--project", join(rootDirectory, "tooling/equicord/tsconfig.json")]);
-    run("bun", ["run", "build", "--disable-updater", "--standalone"]);
+    // --silent keeps Bun from echoing that long file list; run() only shows output on failure.
+    run("bun", ["run", "--silent", "lint", ...sourceFiles.filter(name => /\.tsx?$/.test(name)).map(name => `src/userplugins/dass/${name}`)], checkoutDirectory, false, "Plugin lint");
+    run("bun", ["run", "testTsc", "--project", join(rootDirectory, "tooling/equicord/tsconfig.json")], checkoutDirectory, false, "Typecheck");
+    run("bun", ["run", "build", "--disable-updater", "--standalone"], checkoutDirectory, false, "Bundle build");
 
     const distDirectory = join(checkoutDirectory, "dist");
     for (const [target, entryPoint] of [["desktop", "patcher.js"], ["equibop", "main.js"]]) {

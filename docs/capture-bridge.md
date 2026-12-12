@@ -74,7 +74,7 @@ chooser** and establishes no transport readiness. No media or thumbnails are sen
 The former implementation did not use the existing
 `Equibop.Components.ScreenShare.currentSettings` export. The plugin cannot import
 unexported renderer internals or patch them with Discord webpack patches.
-`tooling/equibop/dassCapture.ts` exports a version-1 host bridge using the current
+`archive/legacy/equibop-capture/dassCapture.ts` exports a version-1 host bridge using the current
 picker selection and the currently installed `getDisplayMedia` function. No
 source picker, venmic implementation or media IPC is replaced. The installed
 wrapper receives a narrow consent/cleanup fix in the separate build checkout.
@@ -96,23 +96,11 @@ The host bridge:
 - Waits for pending capture/unmute to settle before final audio-stop IPC, avoiding
   an audio link being started or unmuted after teardown.
 
-## Staging and checks
+## Historical staging and checks
 
-From the repository root:
-
-```sh
-bun scripts/stage-equibop-capture.mjs
-bun test ./tests/plugin
-bun scripts/build-plugin.mjs
-```
-
-Staging clones the pinned `vendor/Equibop` into `build/Equibop`. It changes the
-renderer export, picker cancellation/audio lifecycle/quality guards, and capture
-wrapper, and adds four bridge/ownership modules there.
-It refuses unfamiliar changes, does not advance or edit either submodule, and
-does not install, launch or inject anything. Re-running staging is supported.
-When dependencies exist, the pinned host formatter formats generated sources.
-On a first script-free install, rerun staging from the repository root afterward.
+The Equibop 3.3.2 overlay in `archive/legacy/equibop-capture/` is a source
+snapshot, not a current installation procedure. For supported builds use
+the [plugin guide](plugin.md#one-command-installation).
 
 From `build/Equibop`, typecheck, targeted lint and `bun run build` passed with
 Bun 1.4.3. Equicord lint/typecheck and desktop/Equibop bundles also passed.
