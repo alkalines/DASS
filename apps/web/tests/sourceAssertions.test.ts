@@ -50,6 +50,17 @@ describe("browser safety source invariants", () => {
     expect(index).toContain("canShare");
   });
 
+  test("session restore releases the in-flight slot when no session is entered", () => {
+    // Regression: the ordinary signed-out restore resolves with no saved
+    // account (204), which used to leave the controller set and make manual
+    // sign-in silently return without making any request.
+    const session = readSource("client/webSession.tsx");
+    expect(session).toContain("let entered = false;");
+    expect(session).toContain("if (!entered && cancellation.current === controller) cancellation.current = undefined;");
+    expect(session).not.toContain("if (cancellation.current) return;");
+    expect(session).toContain("already in progress");
+  });
+
   test("copied protocol types match the generated Rust protocol byte-for-byte", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     for (const name of ["signaling.ts", "validate.ts"]) {

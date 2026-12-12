@@ -149,12 +149,19 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
       const { signal } = controller;
       cancellation.current = controller;
       setSigningIn(true);
+      let entered = false;
       void restoreAccount(signal).then((saved) => {
-        if (saved && !signal.aborted) enterRememberedSession(saved, signal);
-      }).catch(() => {
-        if (cancellation.current === controller) cancellation.current = undefined;
-      }).finally(() => {
-        if (!signal.aborted) setSigningIn(false);
+        if (saved && !signal.aborted) {
+          entered = true;
+          enterRememberedSession(saved, signal);
+        }
+      }).catch(() => undefined).finally(() => {
+        if (signal.aborted) return;
+        setSigningIn(false);
+        // A restore that entered no session must release the in-flight slot:
+        // the ordinary signed-out load resolves with no saved account (204),
+        // and leaving the controller set would silently block manual sign-in.
+        if (!entered && cancellation.current === controller) cancellation.current = undefined;
       });
     }
     const onPageHide = () => clearSession();
@@ -170,7 +177,9 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
   }, [clearSession, enterRememberedSession]);
 
   async function signIn(username: string, password: string, remember: boolean) {
-    if (cancellation.current) return;
+    // Never fail silently here: the form clears the password afterwards, so a
+    // silent return would look like the click did nothing at all.
+    if (cancellation.current) throw new Error("A sign-in or session restore is already in progress. Wait for it to finish, then try again.");
     validateCredentials(username, password);
     if (!globalThis.isSecureContext) throw new Error(INSECURE_CONTEXT_MESSAGE);
     const controller = new AbortController();

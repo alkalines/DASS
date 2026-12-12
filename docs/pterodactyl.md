@@ -133,7 +133,12 @@ image entrypoint. The backend alone determines the server lifetime and exit
 status; if only the web UI exits, page requests fail closed with `502` while
 signaling keeps serving. Any other startup command is `exec`ed alone as before,
 so one-off provisioning commands and custom programs keep their direct signal
-and exit-status behavior and run without the web UI.
+and exit-status behavior and run without the web UI. Both processes keep their
+stdout/stderr inherited, so the Wings console shows the same logging as
+`docker compose logs` on the standard image: the entrypoint's startup lines
+(public endpoints only), Rust tracing lines from the backend, and `[dass-web]`
+per-request access lines (method, pathname, status and duration only — never
+query strings, headers or bodies).
 
 The web wiring is derived from the allocation, with the same override names as
 the standard image entrypoint: the internal backend URL is

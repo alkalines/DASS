@@ -121,7 +121,9 @@ test("default server startup runs backend and web UI with derived loopback wirin
         STARTUP: "/usr/local/bin/dass-backend",
     }), (result, directory) => {
         expect(result.status).toBe(7);
-        expect(result.stdout).toBe("Starting DASS.\n");
+        expect(result.stdout).toBe(
+            "Starting DASS.\nDASS server mode: backend on 0.0.0.0:8443, web UI relay upstream 127.0.0.1:3000, public web origin https://203.0.113.10:8443.\n",
+        );
         expect(readFileSync(join(directory, "backend-env.txt"), "utf8")).toBe(
             "0.0.0.0:8443\n127.0.0.1:3000\nhttps://203.0.113.10:8443,http://127.0.0.1:8443,http://localhost:8443\n",
         );

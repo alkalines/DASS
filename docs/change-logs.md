@@ -26,11 +26,21 @@ published. See the [release guide](releasing.md#changelog-and-release-notes).
 
 ### Pending / not released
 
+- **Web sign-in after an ordinary page load (fixed):** the browser session
+  restore leaked its in-flight controller when the signed-out load resolved
+  with no remembered account (HTTP 204), so the manual sign-in guard silently
+  returned — the Sign in button cleared the password and made no request.
+  Restore now releases the slot when no session was entered, concurrent
+  attempts fail with a visible error instead of silently, and regression
+  source assertions cover the wiring. Real-browser sign-in re-acceptance
+  remains pending.
 - **Pterodactyl web interface:** the Wings image now ships the compiled
   `dass-web` binary beside the Rust backend, and its entrypoint runs both in
   the default server mode (`/usr/local/bin/dass-backend` with no arguments),
   deriving the loopback relay, backend/web URLs, TLS trust anchor and browser
-  origins from the Wings allocation as the standard image entrypoint does.
+  origins from the Wings allocation as the standard image entrypoint does, and
+  printing a startup summary (both children's logs stay inherited, like
+  `docker compose logs` on the standard image).
   The UI, administrator pages and browser client are therefore served on the
   primary TCP allocation with no extra port; custom startup commands
   (including one-off provisioning) still run alone via `exec` without the web
