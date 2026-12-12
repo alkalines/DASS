@@ -88,6 +88,9 @@ Consequences an operator must accept:
 No external STUN or TURN service is used, so no third party learns a
 participant's address. The backend does not run a STUN responder in this
 build: the ICE-lite exchange is enough for the server-observed model.
+This also holds for the browser client: it peers with an empty ICE
+server list and may send a candidate-less offer, and no deployment
+setting reintroduces a STUN URL for it.
 
 ## Deployment requirements
 

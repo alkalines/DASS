@@ -532,6 +532,107 @@ mod tests {
         assert!(pair.registry.lock().unwrap().endpoints.is_empty());
     }
 
+    fn empty_session(pair: &Arc<SharedUdp>, ufrag: &str, observed: IpAddr) -> SessionUdp {
+        // LAN auto-admission with an empty signalled endpoint set, as a
+        // candidate-less browser offer produces.
+        let session = pair
+            .register(
+                IceCreds {
+                    ufrag: ufrag.into(),
+                    pass: "test-ice-password".into(),
+                },
+                MediaAdmission::new(
+                    TransportMode::Local,
+                    Some(observed),
+                    HashSet::new(),
+                    HashSet::new(),
+                    true,
+                ),
+            )
+            .unwrap();
+        session.admit_offer(&HashSet::new()).unwrap();
+        session
+    }
+
+    #[tokio::test]
+    async fn candidate_less_auto_lan_session_learns_endpoints_from_the_observed_ip_only() {
+        let pair = pair(4).await;
+        let observed: IpAddr = "127.0.0.1".parse().unwrap();
+        let source: SocketAddr = "127.0.0.1:55000".parse().unwrap();
+        let empty = empty_session(&pair, "empty", observed);
+        // A second session on the other media port balances the pair so
+        // the thief below is assigned the same port index as "empty".
+        let blocker = session(&pair, "blocker", source);
+        let thief = empty_session(&pair, "thief", observed);
+        assert_eq!(thief.port_index, empty.port_index);
+
+        let valid = check("empty", b"test-ice-password");
+        // Wrong HMAC, wrong source IP, privileged source port, and the
+        // wrong media port are all dropped before any tuple is recorded.
+        assert!(!dispatch(
+            &pair,
+            empty.port_index,
+            source,
+            &check("empty", b"wrong-password")
+        ));
+        assert!(!dispatch(
+            &pair,
+            empty.port_index,
+            "127.0.0.2:55000".parse().unwrap(),
+            &valid
+        ));
+        assert!(!dispatch(
+            &pair,
+            empty.port_index,
+            "127.0.0.1:53".parse().unwrap(),
+            &valid
+        ));
+        assert!(!dispatch(&pair, 1 - empty.port_index, source, &valid));
+        assert!(pair.registry.lock().unwrap().endpoints.is_empty());
+
+        // A valid check from the observed IP establishes the endpoint and
+        // its tuple ownership with an empty signalled endpoint set.
+        assert!(dispatch(&pair, empty.port_index, source, &valid));
+        let owner = {
+            let registry = pair.registry.lock().unwrap();
+            registry.endpoints.get(&(empty.port_index, source)).cloned()
+        };
+        assert_eq!(owner.as_deref(), Some("empty"));
+        assert!(dispatch(&pair, empty.port_index, source, &[128, 96, 0]));
+
+        // Another session cannot steal the established tuple, even with
+        // its own valid credentials from the same observed IP.
+        assert!(!dispatch(
+            &pair,
+            thief.port_index,
+            source,
+            &check("thief", b"test-ice-password")
+        ));
+
+        // Learned endpoints stay bounded by the per-session candidate cap.
+        for offset in 1..MAX_CANDIDATES {
+            assert!(dispatch(
+                &pair,
+                empty.port_index,
+                SocketAddr::new(observed, 55000 + offset as u16),
+                &valid
+            ));
+        }
+        assert!(!dispatch(
+            &pair,
+            empty.port_index,
+            SocketAddr::new(observed, 55000 + MAX_CANDIDATES as u16),
+            &valid
+        ));
+
+        drop(empty);
+        assert!(pair.registry.lock().unwrap().endpoints.is_empty());
+        drop(thief);
+        drop(blocker);
+        assert!(pair.registry.lock().unwrap().routes.is_empty());
+        assert!(pair.registry.lock().unwrap().endpoints.is_empty());
+    }
+
     #[tokio::test]
     async fn an_unavailable_second_port_fails_without_keeping_the_first_or_binding_a_fallback() {
         for _ in 0..128 {

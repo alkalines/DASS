@@ -43,8 +43,6 @@ export interface PeerE2ee {
 const PREPARATION_MESSAGES = {
     offer_size: "The gathered offer exceeded the spike's 12 KiB limit.",
     candidate_count: "Too many usable network addresses were gathered for this stream (limit: 16).",
-    candidate_missing: "The browser did not provide a usable UDP address. Check whether the browser or network blocks UDP, or configure a reachable DASS STUN server.",
-    candidate_hidden: "The browser hid its local network addresses (mDNS). This DASS LAN setup needs a literal UDP address. For a managed Chromium test, allow local WebRTC IPs for this DASS site only.",
     candidate_transport: "Chromium provided an unsupported candidate transport or port. The spike requires UDP component 1 and non-privileged ports.",
     capture_tracks: "Capture tracks do not match the explicitly selected video/audio, or a source track has ended.",
     codecs: "Chromium could not configure the required VP8/Opus codec preferences.",
@@ -92,16 +90,17 @@ function isUsableCandidate(candidate: string): boolean {
     return isLiteralAddress(address);
 }
 
-/** The usable candidates of a gathered offer, deduplicated and bounded. */
+/** The usable candidates of a gathered offer, deduplicated and bounded.
+ * Zero usable candidates is a valid result, not an error: browsers that
+ * hide local addresses behind mDNS .local names yield no literal
+ * candidate JavaScript may use, and the backend learns the media
+ * endpoint peer-reflexively from connectivity checks in LAN
+ * auto-admission and public modes (static mode still requires one). */
 export function gatheredCandidates(sdp: string): readonly string[] {
     if (new TextEncoder().encode(sdp).byteLength > 12_288) throw new SpikePreparationError("offer_size");
     const candidates = [...new Set(sdp.split(/\r?\n/).filter(line => line.startsWith("a=candidate:")).map(line => line.slice(2)))];
     const usable = candidates.filter(candidate => isUsableCandidate(candidate));
     if (usable.length > 16) throw new SpikePreparationError("candidate_count");
-    if (!usable.length) {
-        const hidden = candidates.some(candidate => candidate.split(/\s+/)[4]?.toLowerCase().endsWith(".local"));
-        throw new SpikePreparationError(hidden ? "candidate_hidden" : "candidate_missing");
-    }
     return usable;
 }
 
@@ -153,15 +152,18 @@ export class SpikePeer {
         this.timer = setTimeout(() => this.closeWithDiagnostic("Preparation expired after 180 seconds. Prepare fresh candidates.", "preparation:expired"), PREPARATION_TIMEOUT_MS);
     }
 
-    static async prepare(options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean; stunUrl?: string; }): Promise<SpikePeer> {
+    static async prepare(options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean; }): Promise<SpikePeer> {
         if (options.experimental !== true || options.signal.aborted) {
             options.capture?.release();
             throw new SpikePreparationError("cancelled");
         }
         let peer: RTCPeerConnection;
         try {
+            // No STUN/TURN by design: an empty ICE server list, matching
+            // the plugin peer. The backend learns the endpoint
+            // peer-reflexively from ICE checks bound to the signaling peer.
             peer = new RTCPeerConnection({
-                iceServers: options.stunUrl ? [{ urls: options.stunUrl }] : [],
+                iceServers: [],
                 bundlePolicy: "max-bundle",
                 rtcpMuxPolicy: "require",
             });

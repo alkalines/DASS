@@ -69,6 +69,22 @@ interface (watch anywhere, share where the browser supports screen capture).
   tab session and are never written to web storage. Browsers without screen
   capture (most phones) get watch-only plus a clear "sharing is not
   supported in this browser" message — mobile screen sharing is not promised.
+- **No STUN/TURN; peer-reflexive browser media (merged scope):** the web
+  implementation's `DASS_WEB_STUN_URL` passthrough (environment →
+  runtime config → browser `iceServers`, with docs instructing the
+  operator to configure an external STUN server) is **removed**
+  (**BREAKING** for that setting, which never worked in LAN mode: the
+  backend drops candidates that are not the signaling-observed peer, and
+  it is redundant in public mode, where the backend already learns
+  endpoints peer-reflexively). The browser peer is always created with
+  an empty ICE server list, and a gathered offer may be candidate-less:
+  unusable (including mDNS-hidden) candidate lines are stripped instead
+  of failing preparation. The Rust backend accepts such offers in LAN
+  auto-admission and public modes and learns the endpoint from
+  credential-valid ICE checks bound to the observed signaling peer;
+  static allowlist mode keeps its exact-endpoint rule. No STUN/TURN
+  service is added, and the per-session ICE-lite handling on the shared
+  UDP media ports stays — it is connectivity checking, not discovery.
 - **Deployment**: the non-root, read-only `backend` container runs the compiled
   `dass-web` executable alongside `dass-backend` and publishes the web listener
   on host loopback port 3000. The web binary uses container loopback for the
@@ -85,6 +101,13 @@ interface (watch anywhere, share where the browser supports screen capture).
   part of implementation so the narrowed rule is recorded, not silently
   violated. The Equicord plugin gains no helper process and spawns nothing;
   the browser client itself is in-page JavaScript/WebRTC.
+- **Modified:** `crates/backend/src/transport.rs` and `rtc.rs`
+  (peer-reflexive endpoint learning for LAN auto-admission only; static
+  exact-endpoint and public behaviour preserved), the removal of the
+  `DASS_WEB_STUN_URL` passthrough from the web runtime configuration,
+  `compose.yaml`, `docker/backend/entrypoint.sh`, and `.env.example`, and
+  candidate-less offer handling in the web peer copy
+  (`apps/web/src/client/spike/peer.ts`).
 
 Not in scope for this change:
 
@@ -121,9 +144,16 @@ Not in scope for this change:
 
 ### Modified Capabilities
 
-- None. `openspec/specs/` currently has no capabilities. The Rust admin
-  API (`/admin/api/*`), the `/v1/capabilities` discovery document, and the
-  `/v1/ws` signaling protocol keep their current requirements; only their
+- None as a separate capability. The `browser-client` requirements above
+  are extended in place with the no-STUN / peer-reflexive-media
+  requirements (empty ICE server list, candidate-less offers in LAN
+  auto-admission and public modes, observed-peer-bound endpoint learning,
+  static allowlist unchanged), merged here from the former
+  `remove-web-stun-peer-reflexive-browser-media` change.
+  `openspec/specs/` currently has no capabilities, so no archived spec is
+  modified. The Rust admin API (`/admin/api/*`), the
+  `/v1/capabilities` discovery document, and the `/v1/ws` signaling
+  protocol keep their current requirements; only their
   presentation/hosting changes, which the two new capabilities above own.
 
 ## Impact
@@ -142,9 +172,9 @@ Not in scope for this change:
   Bun/TypeScript-backend rule as described above).
 - **Reused unchanged:** the Rust signaling protocol
   (`crates/protocol/src/signaling.rs`), the media SFU, DASS account store
-  and Argon2id hashes, LAN admission, the Equicord plugin and its build
-  adapter — the browser client is a third client of the same backend, not
-  a replacement for the plugin.
+  and Argon2id hashes, static-mode LAN admission, and the Equicord plugin
+  and its build adapter — the browser client is a third client of the
+  same backend, not a replacement for the plugin.
 - **Security surface added:** a new internet-facing (loopback/internal in
   the shipped compose) TypeScript SSR/proxy process. It must not log
   credentials, SDP, keys, or frames; must forward admin auth only to the

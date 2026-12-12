@@ -665,9 +665,16 @@ impl MediaPeer {
         {
             return Err(MediaFailure);
         }
-        if candidates.is_empty() && self.admission.mode() == TransportMode::Local {
-            // A local test session has no server-observed fallback, so the
-            // client must offer at least one usable candidate.
+        if candidates.is_empty()
+            && self.admission.mode() == TransportMode::Local
+            && !self.admission.is_local_auto_lan_with_private_peer()
+        {
+            // Static local mode has no server-observed fallback, so the
+            // client must offer at least one usable candidate. LAN
+            // auto-admission with a private/loopback observed peer (like
+            // public mode) learns the endpoint peer-reflexively from
+            // credential-valid connectivity checks, so candidate-less
+            // offers are accepted there.
             return Err(MediaFailure);
         }
         let mut filtered = String::with_capacity(sdp.len());
@@ -1947,6 +1954,48 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn candidate_less_offers_are_accepted_only_with_peer_reflexive_admission() {
+        let empty_offer = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n";
+
+        // LAN auto-admission with a private observed peer accepts a
+        // candidate-less offer (mDNS-hidden browser gathering).
+        let auto_config = config_with_auto(true, Some("127.0.0.1:50000"), None, true)
+            .unwrap()
+            .unwrap();
+        let auto_peer =
+            MediaPeer::bind_for_session(&auto_config, Some("192.168.1.8".parse().unwrap()))
+                .await
+                .unwrap();
+        let (filtered, candidates) = auto_peer.validate_offer(empty_offer).unwrap();
+        assert!(candidates.is_empty());
+        assert!(!filtered.contains("a=candidate:"));
+        // An offer whose only candidate is some other address filters that
+        // candidate out and is still accepted candidate-less.
+        let mismatched_only = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=candidate:1 1 udp 2130706431 192.168.1.9 50000 typ host\r\n";
+        let (filtered, candidates) = auto_peer.validate_offer(mismatched_only).unwrap();
+        assert!(candidates.is_empty());
+        assert!(!filtered.contains("192.168.1.9"));
+        drop(auto_peer);
+
+        // Static local mode still requires at least one kept candidate.
+        let static_config = config(true, "127.0.0.1:50000").unwrap().unwrap();
+        let static_peer = MediaPeer::bind(&static_config).await.unwrap();
+        assert!(static_peer.validate_offer(empty_offer).is_err());
+        assert!(static_peer.validate_offer(mismatched_only).is_err());
+        drop(static_peer);
+
+        // Public mode already accepted candidate-less offers.
+        let public = public_config().unwrap().unwrap();
+        let public_peer =
+            MediaPeer::bind_for_session(&public, Some("203.0.114.10".parse().unwrap()))
+                .await
+                .unwrap();
+        let (filtered, candidates) = public_peer.validate_offer(empty_offer).unwrap();
+        assert!(candidates.is_empty());
+        assert!(!filtered.contains("a=candidate:"));
     }
 
     #[tokio::test]

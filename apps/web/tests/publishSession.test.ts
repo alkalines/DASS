@@ -99,16 +99,22 @@ async function startPublishing(store: BrowserIdentityStore) {
   const fakeSession = {
     connectFresh: async () => signaling,
   };
+  const prepareOptions: unknown[] = [];
   const publish = new BrowserPublishSession(
     fakeSession as never,
     "wss://dass.example/v1/ws",
     store,
-    { preparePeer: async () => peer as unknown as SpikePeer },
+    {
+      preparePeer: async (options) => {
+        prepareOptions.push(options);
+        return peer as unknown as SpikePeer;
+      },
+    },
   );
   const pendingSnapshots: string[][] = [];
   publish.onPendingChange = (pending) => pendingSnapshots.push(pending.map((viewer) => viewer.requestId));
   await publish.start({ roomId: "general", capture: lease, signal: new AbortController().signal });
-  return { publish, signaling, peer, releases, pendingSnapshots };
+  return { publish, signaling, peer, releases, pendingSnapshots, prepareOptions };
 }
 
 const viewRequest = (overrides: Partial<ViewRequest> = {}): ViewRequest => ({
@@ -122,6 +128,14 @@ const viewRequest = (overrides: Partial<ViewRequest> = {}): ViewRequest => ({
 });
 
 describe("browser publish session", () => {
+  test("prepares the peer with the STUN-free signature (no stunUrl option)", async () => {
+    const store = new BrowserIdentityStore(new MemoryBackend());
+    const { publish, prepareOptions } = await startPublishing(store);
+    expect(prepareOptions).toHaveLength(1);
+    expect(prepareOptions[0]).not.toHaveProperty("stunUrl");
+    await publish.stop();
+  });
+
   test("approve pins the viewer, relays a wrapped epoch, then switches the send epoch", async () => {
     const store = new BrowserIdentityStore(new MemoryBackend());
     const { publish, signaling, peer } = await startPublishing(store);

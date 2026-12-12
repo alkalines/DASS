@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,7 +22,14 @@ import { BrowserWatchSession } from "@/client/watchSession";
 import { trustPrompt } from "@/client/spike/e2ee";
 import { useWebSession } from "@/client/webSession";
 
+const ROOM_SEARCH_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
 export const Route = createFileRoute("/")({
+  // The room lives in the link (?room=…), not in browser storage, so a
+  // bookmark or shared link reopens the same room after a reload.
+  validateSearch: (search: Record<string, unknown>): { room?: string } => ({
+    room: typeof search.room === "string" && ROOM_SEARCH_PATTERN.test(search.room) ? search.room : undefined,
+  }),
   component: HomePage,
 });
 
@@ -57,14 +64,20 @@ function BrowserWorkspace({
   signalingUrl: string;
   reconnecting?: boolean;
 }) {
+  const navigate = useNavigate();
+  const { room: roomFromSearch } = Route.useSearch();
   const [capabilities, setCapabilities] = useState<BrowserCapabilities | undefined>(undefined);
-  const [roomId, setRoomId] = useState("general");
-  const [roomInput, setRoomInput] = useState(roomId);
+  const [backendStage, setBackendStage] = useState<string | undefined>(undefined);
+  const [roomId, setRoomId] = useState(roomFromSearch ?? "general");
+  const [roomInput, setRoomInput] = useState(roomFromSearch ?? "general");
   const [publishers, setPublishers] = useState<DirectoryPublisher[]>([]);
+  const [directoryCheckedAt, setDirectoryCheckedAt] = useState<Date | undefined>(undefined);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [status, setStatus] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
   const [watchingName, setWatchingName] = useState<string | undefined>(undefined);
+  const [watchPending, setWatchPending] = useState(false);
   const [watchStream, setWatchStream] = useState<MediaStream | undefined>(undefined);
   const [changedPublisher, setChangedPublisher] = useState<string | undefined>(undefined);
   const [watchAudioEnabled, setWatchAudioEnabled] = useState(false);
@@ -72,6 +85,7 @@ function BrowserWorkspace({
   const [shareAudio, setShareAudio] = useState(false);
   const [startingShare, setStartingShare] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [ownPublisherId, setOwnPublisherId] = useState<string | undefined>(undefined);
   const [previewStream, setPreviewStream] = useState<MediaStream | undefined>(undefined);
   const [pendingViewers, setPendingViewers] = useState<PendingViewer[]>([]);
   const [viewerCount, setViewerCount] = useState(0);
@@ -85,6 +99,32 @@ function BrowserWorkspace({
   useEffect(() => {
     setCapabilities(readBrowserCapabilities());
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/capabilities", { headers: { accept: "application/json" } })
+      .then(async (response) => {
+        if (!active || !response.ok) return;
+        const body = await response.json() as { available?: boolean; capabilities?: { stage?: unknown } };
+        if (active && body.available && typeof body.capabilities?.stage === "string") {
+          setBackendStage(body.capabilities.stage);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (roomFromSearch && roomFromSearch !== roomId) {
+      setRoomId(roomFromSearch);
+      setRoomInput(roomFromSearch);
+      setPublishers([]);
+    }
+    // Only link changes drive this; local room submits navigate, which
+    // then lands here with the same value.
+  }, [roomFromSearch]);
 
   useEffect(() => {
     if (watchVideoRef.current) watchVideoRef.current.srcObject = watchStream ?? null;
@@ -116,7 +156,10 @@ function BrowserWorkspace({
       if (!session.signedIn) return;
       try {
         const directory = await session.fetchDirectory(roomId);
-        if (active) setPublishers(directory);
+        if (active) {
+          setPublishers(directory);
+          setDirectoryCheckedAt(new Date());
+        }
       } catch (caught) {
         if (active) setError(errorText(caught));
       }
@@ -127,7 +170,7 @@ function BrowserWorkspace({
       active = false;
       clearInterval(timer);
     };
-  }, [session, roomId, reconnecting]);
+  }, [session, roomId, reconnecting, refreshNonce]);
 
   function onRoomChange(event: FormEvent) {
     event.preventDefault();
@@ -137,7 +180,9 @@ function BrowserWorkspace({
       validateRoomId(nextRoom);
       if (nextRoom === roomId) return;
       setPublishers([]);
+      setDirectoryCheckedAt(undefined);
       setRoomId(nextRoom);
+      void navigate({ to: "/", search: { room: nextRoom }, replace: true });
     } catch (caught) {
       setError(errorText(caught));
     }
@@ -147,6 +192,7 @@ function BrowserWorkspace({
     watchRef.current?.stop();
     watchRef.current = undefined;
     setWatchingName(undefined);
+    setWatchPending(false);
     setWatchStream(undefined);
     setChangedPublisher(undefined);
     setWatchAudioEnabled(false);
@@ -166,18 +212,22 @@ function BrowserWorkspace({
         if (!hasVideo || watchRef.current !== watch) return;
         watchRef.current = undefined;
         setWatchStream(undefined);
+        setWatchPending(false);
         setWatchingName(undefined);
         setWatchAudioEnabled(false);
         setStatus("The stream ended.");
       };
+      setWatchPending(true);
       setWatchingName(publisher.displayName);
       const stream = await watch.watch({ roomId: roomId.trim(), publisherId: publisher.publisherId });
       if (watchRef.current !== watch) return;
       hasVideo = true;
+      setWatchPending(false);
       setWatchStream(stream);
       setStatus(`Watching ${publisher.displayName}.`);
     } catch (caught) {
       if (watchRef.current !== watch) return;
+      setWatchPending(false);
       if (watch.changedIdentity) {
         setChangedPublisher(watch.changedIdentity.publisherAccount);
       } else {
@@ -233,6 +283,7 @@ function BrowserWorkspace({
       publish.onViewerCountChange = (count) => setViewerCount(count);
       publish.onFailure = (message) => {
         setSharing(false);
+        setOwnPublisherId(undefined);
         setPreviewStream(undefined);
         setStatus(message);
       };
@@ -241,6 +292,7 @@ function BrowserWorkspace({
         capture: createDisplayCapture(stream, audioSelected),
         signal,
       });
+      setOwnPublisherId(publish.publisherId);
       setPreviewStream(stream);
       setSharing(true);
       setStatus("Sharing your screen. You are the publisher; viewers must be approved below.");
@@ -256,6 +308,7 @@ function BrowserWorkspace({
     await publishRef.current?.stop();
     publishRef.current = undefined;
     setSharing(false);
+    setOwnPublisherId(undefined);
     setPreviewStream(undefined);
     setPendingViewers([]);
     setViewerCount(0);
@@ -276,6 +329,9 @@ function BrowserWorkspace({
           {error}
         </p>
       ) : null}
+      {backendStage ? (
+        <p role="status" className="text-sm text-muted-foreground">Server-side discovery: backend stage “{backendStage}”.</p>
+      ) : null}
       {status ? <p role="status" className="text-sm">{status}</p> : null}
       {reconnecting ? (
         <p role="status" className="rounded-md border px-3 py-2 text-sm">
@@ -287,9 +343,15 @@ function BrowserWorkspace({
           <Card>
             <CardHeader>
               <CardTitle>
-                Watch &amp; rooms <Badge variant="secondary">{roomId}</Badge>
+                Watch &amp; rooms <Badge variant="secondary">{roomId}</Badge>{" "}
+                <Badge variant="outline">{publishers.length} live</Badge>
               </CardTitle>
-              <CardDescription>Live publishers in this room. Watching always needs the publisher's approval.</CardDescription>
+              <CardDescription>
+                Live publishers in this room, refreshed automatically every few seconds. Watching always needs the
+                publisher's approval. Use the room your publishers are in — for plugin publishers that is their
+                Discord channel ID; browser-only groups can pick any name here as long as everyone uses the same
+                one. The room is kept in this page's link, so reloading or bookmarking it reopens the same room.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <form onSubmit={onRoomChange} className="grid max-w-sm gap-2">
@@ -297,8 +359,24 @@ function BrowserWorkspace({
                 <div className="flex gap-2">
                   <Input id="room" value={roomInput} onChange={(event) => setRoomInput(event.target.value)} required />
                   <Button type="submit" variant="outline" disabled={Boolean(startingShare || sharing || watchingName || changedPublisher)}>Change room</Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={Boolean(reconnecting || sharing || watchingName)}
+                    onClick={() => {
+                      setError(undefined);
+                      setRefreshNonce((value) => value + 1);
+                    }}
+                  >
+                    Refresh
+                  </Button>
                 </div>
               </form>
+              <p className="text-xs text-muted-foreground" role="status">
+                {directoryCheckedAt
+                  ? `Directory last checked ${directoryCheckedAt.toLocaleTimeString()}.`
+                  : "Checking the directory…"}
+              </p>
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -307,16 +385,31 @@ function BrowserWorkspace({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {publishers.map((publisher) => (
-                    <TableRow key={publisher.publisherId}>
-                      <TableCell>{publisher.displayName}</TableCell>
-                      <TableCell>
-                        <Button type="button" size="sm" onClick={() => void onWatch(publisher)} disabled={!capabilities?.canWatch || Boolean(watchingName || changedPublisher || reconnecting)}>
-                          Watch
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {publishers.map((publisher) => {
+                    const isOwnShare = publisher.publisherId === ownPublisherId;
+                    return (
+                      <TableRow key={publisher.publisherId}>
+                        <TableCell>
+                          {publisher.displayName}
+                          {isOwnShare ? (
+                            <>
+                              {" "}<Badge variant="secondary">You</Badge>
+                            </>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => void onWatch(publisher)}
+                            disabled={!capabilities?.canWatch || isOwnShare || Boolean(watchingName || changedPublisher || reconnecting)}
+                          >
+                            {isOwnShare ? "Your share" : "Watch"}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                   {publishers.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={2}>No live publishers in this room right now.</TableCell>
@@ -334,7 +427,11 @@ function BrowserWorkspace({
             <Card>
               <CardHeader>
                 <CardTitle>Watching {watchingName ?? "stream"}</CardTitle>
-                <CardDescription>End-to-end encrypted stream. Audio starts muted.</CardDescription>
+                <CardDescription>
+                  {watchPending && !watchStream
+                    ? "Waiting for the publisher to approve your request… You can stop watching below to cancel."
+                    : "End-to-end encrypted stream. Audio starts muted."}
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <video ref={watchVideoRef} autoPlay playsInline className="w-full rounded-md bg-black" />
@@ -360,8 +457,21 @@ function BrowserWorkspace({
                   >
                     {watchAudioEnabled ? "Mute audio" : "Enable audio"}
                   </Button>
+                  {watchStream ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        const video = watchVideoRef.current;
+                        if (!video) return;
+                        void video.requestFullscreen?.().catch(() => setError("Fullscreen is not available in this browser."));
+                      }}
+                    >
+                      Fullscreen
+                    </Button>
+                  ) : null}
                   <Button type="button" variant="destructive" onClick={stopWatching}>
-                    Stop watching
+                    {watchPending && !watchStream ? "Cancel request" : "Stop watching"}
                   </Button>
                 </div>
               </CardContent>
@@ -390,7 +500,7 @@ function BrowserWorkspace({
               <CardTitle>Share your screen</CardTitle>
               <CardDescription>
                 {capabilities?.canShare
-                  ? "Sharing asks your browser to pick a screen, window or tab. Viewers must be approved by you below."
+                  ? `Sharing asks your browser to pick a screen, window or tab, and publishes to room “${roomId}”. Viewers in that room can request to watch; you approve each one below.`
                   : (capabilities?.shareUnsupportedMessage ?? SHARE_UNSUPPORTED_MESSAGE)}
               </CardDescription>
             </CardHeader>

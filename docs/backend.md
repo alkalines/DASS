@@ -272,21 +272,40 @@ interoperability is **not yet verified** — see the acceptance notes in
 [README.md](../README.md#host-a-backend) and the OpenSpec change. No
 production-readiness or validated-E2EE claim is made.
 
-For LAN watch or share, DASS requires a literal, usable UDP ICE candidate
-before setting up media. If the browser reports mDNS-only candidates
-(`.local` names), DASS does not resolve them. In a managed Chromium desktop
-test, set the [WebRtcLocalIpsAllowedUrls](https://chromeenterprise.google/policies/#WebRtcLocalIpsAllowedUrls)
-policy for the exact DASS UI origin (for example `http://127.0.0.1:3000`),
-restart the browser, and confirm the policy at `chrome://policy`. This
-exposes local WebRTC IP addresses to that origin; use it only for a DASS
-deployment you trust. It does not change backend admission or E2EE.
+No STUN or TURN server is used or configured — not for the browser client,
+not for the plugin, and not by the backend. Both clients create their peer
+with an empty ICE server list, and the backend's per-session ICE-lite
+handling on the two shared UDP media ports is connectivity checking bound
+to the session's ICE credentials, not address discovery. See
+[public transport](public-transport.md) for the no-third-party-STUN rule,
+which now also holds for the web client.
 
-When gathering yields no usable UDP candidates, an operator can set
-`DASS_WEB_STUN_URL=stun:stun.example.net:3478` in `.env` or
-`.secrets/backend.env` and recreate `backend`. Use a STUN server you trust
-that the browser can reach. This lets the browser discover its network
-address; it is not a relay. It cannot help if UDP is blocked, or if the
-discovered address fails Rust's existing media-admission policy.
+Browsers commonly hide their local addresses behind mDNS (`.local`)
+candidate names that JavaScript must not resolve. DASS strips such
+unusable candidate lines from the offer instead of failing:
+
+- **LAN auto-admission** (`DASS_RTC_AUTO_LAN_PEERS=true`, local mode): a
+  candidate-less offer is accepted. The backend learns the client's
+  media endpoint peer-reflexively from a connectivity check that
+  carries the session's ICE credentials and originates from the IP
+  observed on the authenticated signaling connection (private or
+  loopback, non-privileged port). No enterprise local-IP policy and no
+  STUN server are needed.
+- **Public mode**: unchanged — candidate-less offers were already
+  accepted and endpoints are learned the same way from the observed
+  globally routable peer.
+- **Static allowlist mode** (auto-admission off): unchanged and strict.
+  Only exactly configured or trusted endpoints are admitted, and the
+  client must signal at least one usable literal candidate. An
+  mDNS-only browser fails closed there with the existing preparation
+  error rather than being admitted implicitly.
+
+The browser ICE agent still owns its real host sockets internally (mDNS
+masking hides addresses only from JavaScript and signaling), so it can
+answer connectivity checks from the server candidate in the backend's
+answer. If UDP itself is blocked, publish/watch still fails with the
+existing connection diagnostic; no external server is contacted as a
+fallback.
 
 **Keep me signed in** stores an opaque, Secure, HttpOnly cookie for up to
 seven days in browsers that accept secure cookies for the web origin

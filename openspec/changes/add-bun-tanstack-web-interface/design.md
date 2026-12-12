@@ -180,7 +180,8 @@ The browser's signaling WebSocket connects **directly to the Rust backend**
 (`wss://…/v1/ws`, URL supplied as runtime config), never through Nitro:
 media-adjacent control traffic must not hop through the UI server, and the
 existing LAN admission (candidate IPs bound to the authenticated WSS TCP
-peer) keeps working unchanged. Discovery (`/v1/capabilities`) is fetched
+peer) keeps working unchanged for signalled candidates; its
+peer-reflexive extension for candidate-less browser offers is Decision 8. Discovery (`/v1/capabilities`) is fetched
 server-side by Nitro (SSR/proxy, no credentials, no CORS change) and/or
 directly only if a later task proves a same-origin need; the Rust CORS
 allowlist (exact `https://discord.com` only) is not widened for the web
@@ -244,6 +245,61 @@ verified-vs-intended rule. No supported Equicord/Equibop/Discord revision
 statement is needed for the web app itself; the matrix names the plugin
 builds it interoperated with, if any claim is made.
 
+### 8. No STUN/TURN: candidate-less browser offers, peer-reflexive admission
+
+Merged from the former `remove-web-stun-peer-reflexive-browser-media`
+change. Current-tree facts: the implemented web peer grew a
+`DASS_WEB_STUN_URL` passthrough (`.env` → compose → entrypoint →
+`runtimeConfig.ts`/`normalizeStunUrl` → `/api/runtime-config` →
+`DassBrowserSession.stunUrl` → `publishSession`/`watchSession` →
+`iceServers: [{ urls: stunUrl }]`) and diverged from the spike/plugin
+peer copy by throwing `candidate_hidden`/`candidate_missing` when no
+usable literal candidate was gathered — so Chrome's mDNS-only offers
+never reached the backend. The backend already solves the public case:
+`validate_offer` (rtc.rs) accepts zero kept candidates outside local
+mode, `admit_offer(&HashSet::new())` is unit-tested, and
+`source_verdict` (transport.rs) admits any port from the observed peer
+IP. In local auto-admission, `source_verdict` instead requires the exact
+signalled endpoint in `session_peers`. The shared-UDP dispatcher
+(rtc/udp.rs) forwards a binding request to an RTC owner only when
+`route.offered`, the media port index matches, `source_verdict` passes,
+and the ICE HMAC verifies; only then are bounded `observed_endpoints`
+and tuple ownership recorded. One verdict function also gates
+`MediaPeer::receive` and the fatal egress check in `drain`.
+
+Decision:
+
+- Delete the STUN passthrough at every layer (env names, runtime-config
+  field, session plumbing) and always create the browser peer with
+  `iceServers: []`, matching the plugin peer. Keeping it optional or
+  self-hosting STUN (coturn, or a discovery responder on the media
+  ports) was considered and rejected: a server-reflexive candidate is
+  dropped by LAN `candidate_verdict` (public IP ≠ observed LAN peer), so
+  it cannot fix LAN; in public mode it is redundant; and an
+  unauthenticated responder would be an open reflector. The per-session
+  ICE-lite handling on the shared UDP ports stays — it is credential-bound
+  connectivity checking, not a discovery service.
+- Web preparation strips unusable candidate lines (including mDNS
+  `.local`) and accepts a zero-usable result, keeping the 12 KiB offer,
+  ≤16-usable-candidate, codec, capture, and E2EE fail-closed checks. The
+  browser ICE agent still owns its real host sockets internally (mDNS
+  masking hides addresses only from JavaScript/signaling), so it can
+  check against the server candidate in the answer. No `.local` name is
+  ever resolved, and no enterprise local-IP policy is required.
+- Backend: `validate_offer`'s zero-kept-candidates rejection gains the
+  same exemption public mode has when the session is local +
+  auto-admission + observed private/loopback peer; `source_verdict`'s
+  local auto-admission branch admits the observed peer IP (any
+  non-privileged port) in addition to exact `session_peers` endpoints.
+  That single verdict covers dispatcher ingress, `receive`, and `drain`
+  egress (including peer-reflexive destinations), mirroring public mode.
+  Dynamically inserting learned endpoints into `session_peers` was
+  considered and rejected — it would need a dispatcher→owner feedback
+  channel the verdict function already replaces. Static allowlist mode
+  is deliberately unchanged (exact endpoints/trusted IPs, ≥1 kept
+  candidate); the plugin client is untouched (its literal-candidate
+  offers behave exactly as before).
+
 ## Risks / Trade-offs
 
 - [`bun build --compile` cannot faithfully embed Nitro's output (public
@@ -275,6 +331,16 @@ builds it interoperated with, if any claim is made.
   lockfile at implementation time, re-verify the hosting docs then, and
   keep framework-critical code (proxy, config, signaling client) small
   and isolated from route/UI code.
+- [LAN peer-reflexive admission spoofed by another host on the same LAN]
+  → The dispatcher requires the session's media port, a valid ICE HMAC
+  (password only in the answer SDP to the authenticated client),
+  observed-IP equality, bounded endpoints, and no tuple stealing; media
+  still needs an established tuple. Residual risk matches LAN
+  auto-admission already trusting the observed peer IP, and public
+  mode's existing model. A browser whose ICE agent will not check
+  usefully from a candidate-less offer is *unverified* until the
+  Decision 7 acceptance matrix runs real Chromium sessions (Decision 8
+  tasks record it; no runtime compatibility is claimed beforehand).
 - [Removing the embedded panel strands operators mid-upgrade] → Parity
   checklist gates deletion (Decision 6); `/admin/api/*` continuity means
   scripts/clients using the API are unaffected, and rollback is a revert
@@ -294,6 +360,10 @@ builds it interoperated with, if any claim is made.
 4. Update `AGENTS.md` and `openspec/config.yaml` context to the narrowed
    rule (Rust = sole backend/control plane; Bun binary = UI presentation
    + admin proxy), and `docs/backend.md`/`docs/change-logs.md` accordingly.
+5. With the same image, remove any `DASS_WEB_STUN_URL` setting when found
+   (Decision 8): the new binaries ignore it, so it may be deleted from
+   `.env`/`backend.env` at leisure after rollout; no signaling, database,
+   or protocol migration exists for this step.
 
 Rollback for the UI cutover restores the embedded panel by reverting the
 asset-removal change. Rolling back the container layout uses the previous

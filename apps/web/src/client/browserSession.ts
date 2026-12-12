@@ -59,7 +59,6 @@ export class DassBrowserSession {
   constructor(
     private readonly signalingUrl: string,
     private readonly createSocket?: SocketFactory,
-    readonly stunUrl?: string,
   ) {}
 
   get signedIn(): boolean {

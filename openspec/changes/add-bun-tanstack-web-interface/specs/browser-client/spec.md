@@ -163,3 +163,97 @@ with no client-side ability to extend a revoked session.
 
 - **WHEN** an administrator removes the account or resets its password
 - **THEN** the browser client's session ends, media stops, and re-entry requires the new DASS credential
+
+### Requirement: Browser media requires no STUN or TURN server
+
+The browser client SHALL publish and watch with an empty ICE server list
+and SHALL NOT depend on, or be configured with, any STUN or TURN server.
+The web server SHALL NOT expose a STUN URL to the browser in its runtime
+configuration, and no deployment setting SHALL reintroduce one.
+
+#### Scenario: Peer connection is created without ICE servers
+
+- **WHEN** the browser client prepares a publish or watch peer connection
+- **THEN** the connection is created with no STUN or TURN servers configured and no third party is contacted to discover a reflexive address
+
+#### Scenario: No STUN configuration reaches the browser
+
+- **WHEN** the web server serves its public runtime configuration
+- **THEN** the payload contains no STUN URL field, and media setup proceeds without one
+
+### Requirement: mDNS-hidden or absent candidates do not block browser media
+
+The browser client SHALL strip unusable gathered candidates (including
+mDNS `.local` host candidates) from its offer instead of failing
+preparation when no usable literal candidate remains. In LAN
+auto-admission and public modes the backend SHALL accept such an offer
+and learn the client's media endpoint from its connectivity checks.
+
+#### Scenario: Chrome mDNS-only browser publishes on a LAN deployment
+
+- **WHEN** a desktop Chrome browser gathers only mDNS-hidden host candidates and the user starts a share on a LAN auto-admission deployment
+- **THEN** preparation sends a candidate-less offer, the backend accepts it, and media flows without any STUN server and without literal IPs being exposed to JavaScript
+
+#### Scenario: Browser watches a plugin publisher without STUN
+
+- **WHEN** a browser viewer with only mDNS-hidden candidates is approved by a plugin publisher
+- **THEN** the viewer subscribes with a candidate-less offer and receives media over the learned endpoint
+
+#### Scenario: Public deployment accepts a candidate-less offer
+
+- **WHEN** a browser client on a public deployment offers no usable candidate
+- **THEN** the backend accepts the offer as it already does for peer-reflexive learning, with no STUN discovery involved
+
+### Requirement: Peer-reflexive admission stays bound to the observed peer
+
+A learned media endpoint SHALL be admitted only from a connectivity
+check that carries the session's ICE credentials and originates from the
+IP observed on that session's authenticated signaling connection:
+private or loopback with a non-privileged port in LAN mode, globally
+routable in public mode. Admission SHALL stay bounded per session, and
+no candidate name SHALL ever be resolved.
+
+#### Scenario: Valid check from the observed peer establishes the endpoint
+
+- **WHEN** a binding request with valid session ICE credentials arrives from the observed signaling peer address on the session's media port
+- **THEN** that endpoint, and its tuple ownership, become usable for that session's media only
+
+#### Scenario: Check from a different address is dropped
+
+- **WHEN** a binding request arrives from any address other than the observed signaling peer, or with invalid ICE credentials, or beyond the per-session endpoint bound
+- **THEN** it is dropped fail-closed and no media path is opened for it
+
+### Requirement: Static allowlist mode keeps the exact-endpoint rule
+
+Deployments with automatic LAN admission disabled SHALL keep admitting
+only exactly configured or trusted endpoints and SHALL still require a
+usable signalled candidate. An mDNS-only browser SHALL fail closed
+there with a clear explanation rather than being admitted implicitly.
+
+#### Scenario: mDNS-only browser is refused in static mode
+
+- **WHEN** automatic LAN admission is disabled and a browser offers only mDNS-hidden candidates
+- **THEN** media setup is refused and the user is told a usable literal candidate is required in this mode
+
+#### Scenario: Exact endpoint still works in static mode
+
+- **WHEN** a client in static mode signals its configured exact UDP endpoint
+- **THEN** that endpoint is admitted exactly as before this change
+
+### Requirement: Removing STUN weakens no fail-closed guarantee
+
+Candidate-less handling SHALL NOT relax existing bounds or fallbacks:
+offer size and candidate-count limits, codec and capture-track checks,
+publisher approval, E2EE identity pinning, and the no-Discord-fallback
+rule all continue to apply, and unreachable UDP still fails with the
+existing diagnostics instead of trying any external server.
+
+#### Scenario: Oversized gathered candidate set is still refused
+
+- **WHEN** gathering yields more usable candidates than the existing per-offer limit
+- **THEN** preparation fails with the existing candidate-count error and no offer is sent
+
+#### Scenario: Blocked UDP fails without a STUN fallback attempt
+
+- **WHEN** no connectivity check can succeed because UDP is blocked
+- **THEN** publish or watch fails with the existing connection diagnostic, contacts no external STUN/TURN service, and never falls back to Discord media

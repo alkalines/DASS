@@ -112,9 +112,10 @@ describe("browser watch session with a fake peer", () => {
       roomId: "general",
       publisherId: "publisher-session",
       dependencies: {
-        preparePeer: async ({ signal, e2ee }) => {
+        preparePeer: async ({ signal, e2ee, ...options }) => {
           signal.throwIfAborted();
           expect(e2ee).toBe(true);
+          expect(options).not.toHaveProperty("stunUrl");
           return peer as unknown as SpikePeer;
         },
       },

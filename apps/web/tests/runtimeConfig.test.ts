@@ -35,6 +35,18 @@ describe("runtime configuration", () => {
     expect(JSON.stringify(exposed)).not.toContain("backend:8080");
   });
 
+  test("a configured STUN URL never reaches the public config", () => {
+    const config = readRuntimeConfig({
+      DASS_BACKEND_URL: "http://backend:8080",
+      DASS_SIGNALING_URL: "wss://dass.example/v1/ws",
+      DASS_WEB_STUN_URL: "stun:stun.example.net:3478",
+    });
+    expect("stunUrl" in config).toBe(false);
+    const exposed = publicRuntimeConfig(config);
+    expect("stunUrl" in exposed).toBe(false);
+    expect(JSON.stringify(exposed)).not.toContain("stun");
+  });
+
   test("missing backend address reports backendConfigured=false", () => {
     const exposed = publicRuntimeConfig(readRuntimeConfig({}));
     expect(exposed.backendConfigured).toBe(false);

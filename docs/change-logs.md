@@ -31,7 +31,11 @@ published. See the [release guide](releasing.md#changelog-and-release-notes).
   the Rust-embedded pages; `/admin/api/*` and its Basic auth are unchanged
   and proxied) and a normal-browser user interface for DASS-account
   sign-in, publisher-approved watching, and capability-gated screen
-  sharing. The single-binary spike passed (see
+  sharing. No STUN/TURN server is configured anywhere: browser peers use
+  an empty ICE server list, mDNS-hidden candidates are stripped to
+  candidate-less offers, and the backend learns endpoints
+  peer-reflexively in LAN auto-admission and public modes (static
+  allowlist mode keeps its literal-candidate rule). The single-binary spike passed (see
   [web-interface-spike.md](web-interface-spike.md)); mock-upstream parity
   checks pass. Docker validation of the Rust and web images and the
   browser acceptance matrix (browser↔plugin watch/share in both

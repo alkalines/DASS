@@ -21,7 +21,7 @@ export interface ChangedPublisherIdentity {
 
 export interface WatchSessionDependencies {
   /** Injected for tests: prepares a peer (publisher-prepare is unused here). */
-  preparePeer?: (options: { experimental: true; signal: AbortSignal; e2ee?: boolean; stunUrl?: string }) => Promise<SpikePeer>;
+  preparePeer?: (options: { experimental: true; signal: AbortSignal; e2ee?: boolean }) => Promise<SpikePeer>;
 }
 
 export interface PublisherTrustResult {
@@ -147,7 +147,7 @@ export class BrowserWatchSession {
     const identity = await deviceIdentity(this.identityStore);
     signal.throwIfAborted();
     const prepare = params.dependencies?.preparePeer ?? ((options) => SpikePeer.prepare(options));
-    const peer = await prepare({ experimental: true, signal, e2ee: true, stunUrl: this.session.stunUrl });
+    const peer = await prepare({ experimental: true, signal, e2ee: true });
     if (signal.aborted) {
       peer.close();
       signal.throwIfAborted();

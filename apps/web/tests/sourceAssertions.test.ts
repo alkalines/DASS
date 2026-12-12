@@ -28,6 +28,14 @@ describe("browser safety source invariants", () => {
     expect(combined).not.toContain("document.cookie");
   });
 
+  test("the room survives reloads via the link, and pending watches say so", () => {
+    const index = readSource("routes/index.tsx");
+    expect(index).toContain("validateSearch");
+    expect(index).toContain("search: { room: nextRoom }");
+    expect(index).toContain("Waiting for the publisher to approve");
+    expect(index).toContain("Your share");
+  });
+
   test("share start goes through getDisplayMedia only, after capability checks", () => {
     const index = readSource("routes/index.tsx");
     expect(index).toContain("getDisplayMedia");

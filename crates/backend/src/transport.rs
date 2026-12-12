@@ -253,6 +253,19 @@ impl MediaAdmission {
         }
     }
 
+    /// LAN auto-admission bound to a private/loopback signaling peer. Only
+    /// in this mode may a media endpoint be learned peer-reflexively from
+    /// a credential-valid connectivity check instead of requiring an
+    /// exactly signalled candidate first (candidate-less browser offers).
+    /// Static allowlist mode and public mode are unchanged.
+    pub fn is_local_auto_lan_with_private_peer(&self) -> bool {
+        self.mode == TransportMode::Local
+            && self.auto_lan
+            && self
+                .observed_peer
+                .is_some_and(|ip| self.mode.permits_media_address(ip) && is_private_or_loopback(ip))
+    }
+
     /// Whether a signalled candidate may be used as a media destination.
     pub fn candidate_verdict(&self, endpoint: SocketAddr) -> Result<(), Refusal> {
         if endpoint.port() < 1024 {
@@ -314,9 +327,18 @@ impl MediaAdmission {
             }
             TransportMode::Local => {
                 if self.auto_lan {
-                    // Automatic LAN admission only ever accepts an endpoint
-                    // this session itself signalled.
-                    if session_peers.contains(&endpoint) {
+                    // Automatic LAN admission accepts an endpoint this
+                    // session itself signalled, and — for candidate-less
+                    // browser offers — any non-privileged port on the IP
+                    // observed on the authenticated signaling connection
+                    // (private/loopback only). The dispatcher still
+                    // requires the session's ICE credentials and records
+                    // bounded tuple ownership before media flows. Static
+                    // allowlist mode below is unchanged.
+                    if session_peers.contains(&endpoint)
+                        || (self.is_local_auto_lan_with_private_peer()
+                            && self.observed_peer == Some(ip))
+                    {
                         return Ok(());
                     }
                     return Err(Refusal::OutsideSession);
@@ -547,7 +569,7 @@ mod tests {
                 "accepted {endpoint}"
             );
         }
-        // Automatic LAN admission only accepts signalled session endpoints.
+        // Automatic LAN admission accepts signalled session endpoints.
         let mut peers = HashSet::new();
         peers.insert("192.168.1.8:50000".parse().unwrap());
         assert!(
@@ -555,11 +577,61 @@ mod tests {
                 .source_verdict("192.168.1.8:50000".parse().unwrap(), &peers)
                 .is_ok()
         );
+        // Peer-reflexive learning: in LAN auto-admission the observed
+        // signaling peer IP is admitted on any non-privileged port, even
+        // with an empty signalled endpoint set (candidate-less offers).
         assert!(
             policy
                 .source_verdict("192.168.1.8:50001".parse().unwrap(), &peers)
+                .is_ok()
+        );
+        assert!(
+            policy
+                .source_verdict("192.168.1.8:54321".parse().unwrap(), &HashSet::new())
+                .is_ok()
+        );
+        // Any other address, and privileged ports, stay refused.
+        for endpoint in ["192.168.1.9:54321", "8.8.8.8:54321", "192.168.1.8:53"] {
+            assert!(
+                policy
+                    .source_verdict(endpoint.parse().unwrap(), &peers)
+                    .is_err(),
+                "accepted {endpoint}"
+            );
+        }
+        // Static allowlist mode keeps the exact-endpoint rule: the
+        // observed IP alone admits nothing, and only an exactly configured
+        // endpoint is admitted.
+        let static_policy = MediaAdmission::new(
+            TransportMode::Local,
+            Some("192.168.1.8".parse().unwrap()),
+            HashSet::from(["192.168.1.8:50000".parse().unwrap()]),
+            HashSet::new(),
+            false,
+        );
+        assert!(
+            static_policy
+                .source_verdict("192.168.1.8:50000".parse().unwrap(), &HashSet::new())
+                .is_ok()
+        );
+        assert!(
+            static_policy
+                .source_verdict("192.168.1.8:50001".parse().unwrap(), &peers)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn peer_reflexive_helper_is_scoped_to_private_auto_lan_only() {
+        assert!(local(Some("192.168.1.8"), true).is_local_auto_lan_with_private_peer());
+        assert!(local(Some("127.0.0.1"), true).is_local_auto_lan_with_private_peer());
+        assert!(local(Some("fd00::1"), true).is_local_auto_lan_with_private_peer());
+        assert!(!local(Some("192.168.1.8"), false).is_local_auto_lan_with_private_peer());
+        assert!(!local(None, true).is_local_auto_lan_with_private_peer());
+        assert!(!local(Some("8.8.8.8"), true).is_local_auto_lan_with_private_peer());
+        assert!(!local(Some("169.254.1.2"), true).is_local_auto_lan_with_private_peer());
+        assert!(!public(Some("8.8.8.8")).is_local_auto_lan_with_private_peer());
+        assert!(!public(Some("192.168.1.8")).is_local_auto_lan_with_private_peer());
     }
 
     #[test]

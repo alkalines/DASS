@@ -57,12 +57,17 @@ export class BrowserPublishSession {
     private readonly signalingUrl: string,
     private readonly identityStore: BrowserIdentityStore,
     private readonly dependencies: {
-      preparePeer?: (options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean; stunUrl?: string }) => Promise<SpikePeer>;
+      preparePeer?: (options: { experimental: true; signal: AbortSignal; capture?: CaptureLease; e2ee?: boolean }) => Promise<SpikePeer>;
     } = {},
   ) {}
 
   get publishing(): boolean {
     return !this.stopped && this.peer !== undefined && !this.peer.closed.aborted;
+  }
+
+  /** The directory publisher ID of this share, once activated (its session ID). */
+  get publisherId(): string | undefined {
+    return this.sessionId;
   }
 
   private emitPending(): void {
@@ -188,7 +193,6 @@ export class BrowserPublishSession {
         signal: params.signal,
         capture: params.capture,
         e2ee: true,
-        stunUrl: this.session.stunUrl,
       });
       this.peer = peer;
       peer.closed.addEventListener(

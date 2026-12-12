@@ -88,10 +88,10 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
     authenticate: (session: DassBrowserSession) => Promise<void>,
     signal: AbortSignal,
   ): Promise<BrowserConnection> => {
-      const { signalingUrl, stunUrl } = await fetchPublicRuntimeConfig();
+      const { signalingUrl } = await fetchPublicRuntimeConfig();
       signal.throwIfAborted();
       if (!signalingUrl) throw new Error("The public signaling endpoint is not configured.");
-      const session = new DassBrowserSession(signalingUrl, undefined, stunUrl);
+      const session = new DassBrowserSession(signalingUrl);
       browser.current = session;
       await authenticate(session);
       signal.throwIfAborted();
