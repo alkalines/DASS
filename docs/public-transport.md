@@ -1,7 +1,7 @@
 # DASS public Internet transport
 
-Discord Alternative ScreenShare (DASS) has two transport modes. This document
-describes the Internet target, the admission model, the deployment
+Discord Alternative ScreenShare (DASS) has one production transport mode.
+This document describes the Internet target, the admission model, the deployment
 requirements, the resource budget and the limits of the current evidence.
 
 The implementation is in `crates/backend/src/transport.rs` (mode and admission
@@ -16,17 +16,14 @@ this is functional evidence, not independent security review or general network
 compatibility. Roadmap section 7 still requires its documented evidence and
 explicit operator approval.
 
-## Transport modes
+## Transport mode
 
-| Mode | `DASS_TRANSPORT_MODE` | Purpose |
-| --- | --- | --- |
-| Local | `local` (default) | LAN test environment: private peers, explicit allowlists and automatic LAN admission |
-| Public | `public` | Internet target: admission is bound to the authenticated signaling session and its observed peer address |
-
-LAN is a test environment, never a product mode and never a trust mechanism.
-The public mode refuses every LAN allowlist mechanism
-(`DASS_RTC_ALLOWED_PEERS`, `DASS_RTC_TRUSTED_CLIENT_IPS`,
-`DASS_RTC_AUTO_LAN_PEERS`) and refuses a plaintext deployment.
+There is exactly one production mode. Admission is bound to the authenticated
+signaling session and its observed peer address. There is no transport-mode
+setting, no plaintext mode, and no LAN allowlist mechanism: network trust is
+never derived from the kind of network a peer is on. A server on a LAN and a
+server on the Internet run the same build and the same policy; `DASS_BIND_IP`
+and `DASS_ADVERTISED_IP` in `.env` decide which addresses are reachable.
 
 ## The public admission model
 
@@ -37,9 +34,12 @@ client-supplied value.
 1. The signaling WebSocket is authenticated. The only address the backend
    knows is the TCP peer address observed on that accepted socket. Forwarding
    headers and any client-claimed address are ignored.
-2. The media session is bound to that observed peer address. A public
-   deployment admits only globally routable peers: a private, loopback or
-   otherwise unroutable peer never carries media.
+2. The media session is bound to that observed peer address. The peer's
+   address must be safe to use at all (see the unsafe ranges below); private
+   LAN, loopback (only when the client really is on this host) and global
+   peers are all admitted, because the binding — not the network — is what
+   establishes trust. The backend only ever dials the authenticated peer's
+   own address.
 3. A signalled candidate is usable only when its address is the observed peer
    address. The port may differ, because a NAT rewrites it. Candidates with
    any other address — a private host candidate, for example — are removed
@@ -53,9 +53,9 @@ client-supplied value.
    operator. Clients reach the server; the server never connects to a
    participant.
 
-Addresses that are never valid media endpoints: unspecified, loopback,
+Addresses that are never valid media endpoints (except loopback, which is usable only as the session's own observed peer): unspecified,
 link-local (including `169.254.169.254`), multicast, broadcast, carrier-grade
-NAT (`100.64.0.0/10`), documentation, benchmarking, unique-local IPv6, IPv6
+NAT (`100.64.0.0/10`), documentation, benchmarking, IPv6
 6to4, IPv4-mapped IPv6 and known cloud metadata addresses.
 
 ### NAT traversal
@@ -94,19 +94,19 @@ setting reintroduces a STUN URL for it.
 
 ## Deployment requirements
 
-A public deployment is a separate, explicit configuration. It is not the
-default Compose profile.
+The Compose deployment in this repository is the public configuration: TLS is
+mandatory, media is always enabled, and the operator sets only two values in
+`.env`.
 
 | Requirement | Value |
 | --- | --- |
-| Transport mode | `DASS_TRANSPORT_MODE=public` |
-| Transport encryption | `DASS_TLS_CERT_FILE` and `DASS_TLS_KEY_FILE`, TLS 1.3 only |
-| Plaintext | `DASS_INSECURE_LOCAL_DEV` must be unset; the public mode rejects it |
-| Public media address | `DASS_RTC_ADVERTISED_IP` must be a globally routable literal IP of the same family as `DASS_RTC_BIND_IP` |
-| Media transport | `DASS_RTC_SPIKE=true` and `DASS_RTC_FIRST_PORT` (that port plus exactly one above it) |
-| Published ports | TCP 8080 (signaling) and the UDP media port(s) to the Internet |
-| Accounts | `DASS_USERS` (hashed accounts) or `DASS_INVITE_FILE` |
-| Administration | `DASS_ADMIN_USERS` plus a network-restricted panel path; the panel is not an Internet-facing surface |
+| Transport encryption | `cert.pem`/`key.pem` in `.secrets/runtime/`, pinned by Compose; TLS 1.3 only |
+| Plaintext | none — there is no plaintext mode |
+| Media address | `DASS_ADVERTISED_IP` must be a safe literal IP (public for Internet reachability, LAN IP for LAN-only), same family as the media bind |
+| Media transport | always on; UDP 50000 plus exactly one above it (pinned in Compose) |
+| Published ports | TCP 8080 (signaling/UI) and the UDP media pair, on `DASS_BIND_IP` |
+| Accounts | managed in `/admin` (or seeded once with `DASS_USERS` on a brand-new database) |
+| Administration | administrator accounts in SQLite plus a network-restricted panel path; the panel is not an Internet-facing surface |
 
 Names are never accepted for the media address: the backend resolves nothing,
 so a hostname would add a DNS-rebinding and rebinding-attack surface for no
@@ -140,7 +140,7 @@ a restart.
 
 ### Firewall and exposure
 
-- Publish TCP 8080 and exactly the UDP pair FIRST/FIRST+1, independent of client count.
+- Publish TCP 8080 and exactly the UDP pair 50000/50001, independent of client count.
 - Keep the administration panel on a restricted network path or behind a
   separate, private listener. The panel shares the process with the public
   signaling service; it requires an account with the administrator role,
@@ -153,8 +153,8 @@ a restart.
 
 This build does not trust forwarding headers, so a reverse proxy in front of
 the signaling port hides the client address: the backend would then observe
-the proxy's address, and the public mode would refuse the media session
-because the observed peer is not the client's address.
+the proxy's address, and media admission would bind to the proxy instead of
+the client — candidates and datagrams from the real client would be refused.
 
 A public deployment therefore needs either
 
@@ -167,22 +167,22 @@ peer identity survives a load balancer) is an open item of roadmap 4.5.
 
 ## Resource budget
 
-Every queue, socket, worker and media path is bounded and configurable. The
-values are explicit so an operator can size a host and see the cost of a
-hostile client.
+Every queue, socket, worker and media path is bounded. The bounds are
+compiled-in constants (there is no settings surface for them), listed here so
+an operator can size a host and see the cost of a hostile client.
 
-| Variable | Default | Bound |
-| --- | --- | --- |
-| `DASS_MAX_CONCURRENT_REQUESTS` | 128 | 1–1024 active HTTP handlers |
-| `DASS_MAX_CONTROL_MESSAGE_BYTES` | 16384 | HTTP bodies and WebSocket messages |
-| `DASS_MAX_SESSIONS` | 128 | 1–4096 authenticated signaling sessions |
-| `DASS_MAX_UNAUTHENTICATED_SESSIONS` | 16 | 1–256 sessions before login |
-| `DASS_MAX_TCP_CONNECTIONS` | 128 | 1–4096 accepted TCP connections |
-| `DASS_MAX_PASSWORD_VERIFICATIONS` | 2 | 1–16 concurrent password hashes |
-| `DASS_MAX_MEDIA_SESSIONS` | 4 | 1–64 concurrent publisher uploads plus viewer subscriptions; independent of the fixed two-port UDP pair |
-| `DASS_MAX_PACKETS_PER_SECOND` | 2000 | 1–20000 UDP datagrams per media session |
-| `DASS_MAX_INGRESS_BYTES_PER_SECOND` | 2000000 | media bytes per session per second |
-| `DASS_MAX_EGRESS_BYTES_PER_SECOND` | 4000000 | forwarded bytes per session per second |
+| Limit | Value |
+| --- | --- |
+| Concurrent HTTP requests | 128 active handlers |
+| Control message size | 16384 bytes (HTTP bodies and WebSocket messages) |
+| Authenticated signaling sessions | 128 |
+| Login handshakes | 16 (anonymous sessions are always zero) |
+| Accepted TCP connections | 128 |
+| Concurrent password verifications | 2 |
+| Concurrent media sessions | 16 publisher uploads plus viewer subscriptions; independent of the fixed two-port UDP pair |
+| Media packets | 2000 UDP datagrams per media session per second |
+| Media ingress | 2,000,000 bytes per session per second |
+| Media egress | 4,000,000 bytes per session per second |
 
 Fairness comes from the per-session budgets: one account or one source cannot
 take more than its share of the media path, and a slow viewer loses its route
@@ -193,10 +193,10 @@ the residual availability risk stay with the operator.
 
 The experimental router supports multiple publishers and multiple viewers per
 stream, each viewer with an independent 512-packet queue. Publisher and viewer
-counts may be unequal. The total number of RTC owners is bounded by
-`DASS_MAX_MEDIA_SESSIONS` (currently 1–64), not a fixed role topology. Four slots
+counts may be unequal. The total number of RTC owners is bounded by the
+compiled-in media-session budget (16), not a fixed role topology. Four slots
 are needed for two people sharing and watching each other. See [simultaneous-sharing.md](simultaneous-sharing.md)
-for existing-database upgrades, UDP mapping requirements and unverified runtime status.
+for UDP mapping requirements and unverified runtime status.
 
 ## Operational metrics
 

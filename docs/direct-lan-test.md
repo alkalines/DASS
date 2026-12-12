@@ -111,18 +111,19 @@ Source: [Chromium Linux certificate management](https://chromium.googlesource.co
 
 In the publisher's root Docker shell, from the DASS root:
 
-Use the single `compose.yaml`, not overlays. Prepare `.secrets/backend.env` and
-the `.secrets/runtime` TLS/invite files using
+Use the single `compose.yaml`, not overlays. Prepare the root `.env` and the
+`.secrets/runtime` TLS/invite files using
 [the invite configuration](control-plane.md#configuration-and-local-tls-testing). For this LAN
 signaling test, set the following in `.env`:
 
 ```dotenv
 DASS_BIND_IP=X.X.X.1
-DASS_LAN_SERVER_IPV4=X.X.X.1
-DASS_INSECURE_LOCAL_DEV=false
-DASS_RTC_SPIKE=false
-DASS_RTC_AUTO_LAN_PEERS=false
+DASS_ADVERTISED_IP=X.X.X.1
 ```
+
+TLS and the media transport are always on; there is no media opt-in step
+anymore. To stage media separately during debugging, bind `DASS_BIND_IP` to
+loopback and reach the server only from the Docker host instead.
 
 Copy the previously generated `.secrets/lan-test/cert.pem`, `key.pem` and
 `invites.json` into `.secrets/runtime`, preserving restrictive permissions and
@@ -160,102 +161,26 @@ Expect **200** on both. This checks the renderer's TLS/CORS/reachability, not WS
 authentication or media. Do not include credentials in console commands. Record
 certificate, CSP, local-network permission or firewall failure without bypassing
 browser security. Set the DASS backend URL on both to
-`https://X.X.X.1:8080`; leave insecure-local-development disabled.
+`https://X.X.X.1:8080`.
 
-## 4. Media activation remains the next supervised step
+## 4. Media over the authenticated connection
 
-Only after both HTTPS checks succeed, set `DASS_RTC_SPIKE=true` in `.env` and
-recreate the backend with the same Compose file. UDP 50000/50001 are already
-published on the backend LAN IP but media is disabled until this opt-in. Scope
-firewall access to the clients; do not forward ports on the router.
+Media is enabled as soon as TLS signaling works above; there is no separate
+activation step and no client endpoint list to maintain. Admission is bound
+to each authenticated session's observed signaling peer: a candidate or
+datagram is usable only when its IP equals the peer IP observed on that
+session's WSS TCP connection (non-privileged UDP port, ICE component 1, at
+most 16 candidates per session). Candidate-less browser offers are accepted
+the same way — the endpoint is learned peer-reflexively from
+credential-valid connectivity checks from the observed IP. Unsafe ranges
+(link-local, metadata, multicast, documentation, benchmarking, shared
+CGNAT, reserved) and privileged ports are always refused, and
+client-supplied IP claims have no effect.
 
-### Default: exact client endpoints
-
-The default policy remains an exact IPv4-and-UDP-port allowlist. Set
-`DASS_RTC_ALLOWED_PEERS` to the fresh endpoints shown by both prepared clients
-before starting the backend. A changed client port requires updating the list and
-recreating the backend before preparing/authenticating peers, as before. Do not
-reuse old gathered ports after peers stop.
-
-### Automatic account-based LAN admission (preferred new workflow)
-
-The newer [LAN account setup](lan-accounts.md) uses username/password accounts
-with hashed server records and `DASS_RTC_AUTO_LAN_PEERS=true`. It needs neither
-client IP lists nor fresh per-stream UDP ports: authenticated candidates must
-match the observed WSS LAN peer IP and are admitted only for that RTC session.
-Its private account configuration replaces the invite configuration in this older procedure.
-The static trusted-IP and exact-port paths below remain explicit alternatives.
-
-### Optional: trusted client IPv4 addresses
-
-To avoid a backend restart for every new Chromium UDP port, explicitly set
-`DASS_RTC_TRUSTED_CLIENT_IPS` to the clients' literal IPv4 addresses as seen by
-the backend. For example, in the publisher's root Docker shell,
-replace the example with the actual client addresses and keep the variable set
-for both Compose commands:
-
-```sh
-export DASS_RTC_SPIKE=true
-export DASS_RTC_TRUSTED_CLIENT_IPS='X.X.X.2'
-docker compose config --quiet
-docker compose up -d --build backend
-```
-
-This is an explicit server-side trust setting: at most 16 comma-separated IPv4
-hosts, with no CIDR, wildcard, hostname or IPv6 forms. The backend still rejects
-unsafe addresses (including unspecified, multicast, link-local, broadcast,
-documentation, benchmarking, shared-CGNAT, metadata and selected reserved
-destinations) and candidate ports below 1024. It checks the actual UDP source
-address as well as candidates and every outbound destination; client-supplied IP
-claims cannot add trusted addresses. Exact endpoints remain
-accepted if `DASS_RTC_ALLOWED_PEERS` is also set. With neither setting populated,
-startup fails closed; with this option enabled, the exact list may be empty.
-
-Prepare each client normally after this one-time backend configuration. Its
-changing non-privileged UDP candidate port no longer requires editing the exact
-endpoint list or recreating the backend, provided its actual IPv4 address remains
-the same and network/firewall policy permits the UDP path. Changing the trusted
-address list does require recreating the backend. This is not a public deployment,
-does not bypass firewalls, NAT or OS capture permissions, and does not guarantee
-that a direct media path will work.
-
-Use room `lan_test`, with each client receiving only its assigned credential
-privately from `.secrets/lan-test/*-credential.txt`. Do not paste those files into
-chat, Discord messages, console commands or logs. The manual panel clears
-credentials on Stop, failure, expiry and completed activation. Prepare preserves
-the typed credential, so it may be entered before or after preparation.
-The panel lists missing activation prerequisites beside the disabled button:
-prepared peer, room, credential and (for the viewer) publisher session ID.
-
-In exact-endpoint mode, the backend recreation must fit the 180-second peer
-preparation deadline. Do not activate authenticated sessions before that
-recreation. In trusted-IP mode, configure/recreate once before preparing peers;
-routine per-share port changes do not require a restart. The
-viewer needs the publisher's returned DASS session ID, not its credential.
-Use the Copy session ID button or selectable read-only field, not OCR. Keep the
-publisher's settings panel open: closing/unmounting it stops the test. A publisher
-without a connected UDP peer can expire at the separate 15-second activation
-deadline, regardless of the 180-second preparation window. Check its status
-before activating the viewer. The viewer must target a currently active publisher
-in the same DASS room; `subscribe:rejected:invalid_state` can indicate a wrong ID
-or an absent/ended publisher and is not proof of an OCR mistake.
-An applied answer/player spinner is not proof of media or playback. Runtime
-capture and cleanup evidence so far is limited to video-only local capture;
-selected audio, real media, voice independence during network sharing and
-no Discord leakage still need the gate in [transport-gate.md](transport-gate.md).
-
-The agent syntax-checked the shell helper, parsed YAML syntax and ran
-`git diff --check`; it has not
-run secret issuance, Docker Compose validation/startup, certificate import or
-real TLS/browser checks. Rust validation is Docker-only and user-run. No deployment
-or host trust/firewall changes were performed by the agent.
-
-After the test, stop the LAN backend and remove **only this test** trust entry
-as the desktop user, using the same NSS database:
-
-```sh
-certutil -D -d "sql:$DASS_NSS_DB" -n 'DASS LAN test X.X.X.1'
-```
-
-Do not delete unrelated certificates or NSS databases. The test certificate and
-credentials expire; do not treat this bootstrap as production PKI/authentication.
+Prepare each client normally; its changing non-privileged UDP candidate
+port needs no backend reconfiguration, provided its actual IP address
+remains the same and network/firewall policy permits the UDP path. This is
+not a public deployment by itself: it does not bypass firewalls, NAT or OS
+capture permissions, and does not guarantee that a direct media path will
+work. Scope firewall access to the clients; do not forward ports on the
+router beyond what the deployment intends.

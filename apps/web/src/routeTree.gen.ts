@@ -15,7 +15,6 @@ import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminAdministratorsRouteImport } from './routes/admin/administrators'
 import { Route as AdminLogsRouteImport } from './routes/admin/logs'
 import { Route as AdminRoomsRouteImport } from './routes/admin/rooms'
-import { Route as AdminSettingsRouteImport } from './routes/admin/settings'
 import { Route as AdminStreamsRouteImport } from './routes/admin/streams'
 import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as ApiCapabilitiesRouteImport } from './routes/api/capabilities'
@@ -52,11 +51,6 @@ const AdminLogsRoute = AdminLogsRouteImport.update({
 const AdminRoomsRoute = AdminRoomsRouteImport.update({
   id: '/rooms',
   path: '/rooms',
-  getParentRoute: () => AdminRouteRoute,
-} as any)
-const AdminSettingsRoute = AdminSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
   getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminStreamsRoute = AdminStreamsRouteImport.update({
@@ -101,7 +95,6 @@ export interface FileRoutesByFullPath {
   '/admin/administrators': typeof AdminAdministratorsRoute
   '/admin/logs': typeof AdminLogsRoute
   '/admin/rooms': typeof AdminRoomsRoute
-  '/admin/settings': typeof AdminSettingsRoute
   '/admin/streams': typeof AdminStreamsRoute
   '/admin/users': typeof AdminUsersRoute
   '/api/capabilities': typeof ApiCapabilitiesRoute
@@ -116,7 +109,6 @@ export interface FileRoutesByTo {
   '/admin/administrators': typeof AdminAdministratorsRoute
   '/admin/logs': typeof AdminLogsRoute
   '/admin/rooms': typeof AdminRoomsRoute
-  '/admin/settings': typeof AdminSettingsRoute
   '/admin/streams': typeof AdminStreamsRoute
   '/admin/users': typeof AdminUsersRoute
   '/api/capabilities': typeof ApiCapabilitiesRoute
@@ -133,7 +125,6 @@ export interface FileRoutesById {
   '/admin/administrators': typeof AdminAdministratorsRoute
   '/admin/logs': typeof AdminLogsRoute
   '/admin/rooms': typeof AdminRoomsRoute
-  '/admin/settings': typeof AdminSettingsRoute
   '/admin/streams': typeof AdminStreamsRoute
   '/admin/users': typeof AdminUsersRoute
   '/api/capabilities': typeof ApiCapabilitiesRoute
@@ -151,7 +142,6 @@ export interface FileRouteTypes {
     | '/admin/administrators'
     | '/admin/logs'
     | '/admin/rooms'
-    | '/admin/settings'
     | '/admin/streams'
     | '/admin/users'
     | '/api/capabilities'
@@ -166,7 +156,6 @@ export interface FileRouteTypes {
     | '/admin/administrators'
     | '/admin/logs'
     | '/admin/rooms'
-    | '/admin/settings'
     | '/admin/streams'
     | '/admin/users'
     | '/api/capabilities'
@@ -182,7 +171,6 @@ export interface FileRouteTypes {
     | '/admin/administrators'
     | '/admin/logs'
     | '/admin/rooms'
-    | '/admin/settings'
     | '/admin/streams'
     | '/admin/users'
     | '/api/capabilities'
@@ -246,13 +234,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminRoomsRouteImport
       parentRoute: typeof AdminRouteRoute
     }
-    '/admin/settings': {
-      id: '/admin/settings'
-      path: '/settings'
-      fullPath: '/admin/settings'
-      preLoaderRoute: typeof AdminSettingsRouteImport
-      parentRoute: typeof AdminRouteRoute
-    }
     '/admin/streams': {
       id: '/admin/streams'
       path: '/streams'
@@ -309,7 +290,6 @@ interface AdminRouteRouteChildren {
   AdminAdministratorsRoute: typeof AdminAdministratorsRoute
   AdminLogsRoute: typeof AdminLogsRoute
   AdminRoomsRoute: typeof AdminRoomsRoute
-  AdminSettingsRoute: typeof AdminSettingsRoute
   AdminStreamsRoute: typeof AdminStreamsRoute
   AdminUsersRoute: typeof AdminUsersRoute
   AdminIndexRoute: typeof AdminIndexRoute
@@ -320,7 +300,6 @@ const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminAdministratorsRoute: AdminAdministratorsRoute,
   AdminLogsRoute: AdminLogsRoute,
   AdminRoomsRoute: AdminRoomsRoute,
-  AdminSettingsRoute: AdminSettingsRoute,
   AdminStreamsRoute: AdminStreamsRoute,
   AdminUsersRoute: AdminUsersRoute,
   AdminIndexRoute: AdminIndexRoute,

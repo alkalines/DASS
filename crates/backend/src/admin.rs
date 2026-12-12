@@ -6,7 +6,8 @@ use crate::{
         InviteStore, MAX_ADMINISTRATORS, MAX_USERS, User, UsersFile, create_user, valid_identifier,
         validate_user_fields, validated_hash,
     },
-    database::{ADMINISTRATOR_COMMIT_ERROR, Database, Settings},
+    config::ResourceLimits,
+    database::{ADMINISTRATOR_COMMIT_ERROR, Database},
     signaling::SignalingState,
     web_session::{COOKIE, COOKIE_AGE_SECONDS},
 };
@@ -94,7 +95,6 @@ pub struct AdminState {
     workers: Arc<Semaphore>,
     rate: Arc<Mutex<(Instant, usize)>>,
     access: Arc<RwLock<()>>,
-    running_settings: Option<Settings>,
 }
 
 impl AdminState {
@@ -103,14 +103,7 @@ impl AdminState {
         sender: watch::Sender<Arc<InviteStore>>,
         signaling: SignalingState,
     ) -> Self {
-        let running_settings = Database::existing(path.clone())
-            .and_then(|db| db.settings())
-            .ok();
-        let password_workers = running_settings
-            .as_ref()
-            .and_then(|settings| settings.0.get("DASS_MAX_PASSWORD_VERIFICATIONS"))
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(2);
+        let password_workers = ResourceLimits::default().max_password_verifications;
         Self {
             path,
             sender,
@@ -118,7 +111,6 @@ impl AdminState {
             workers: Arc::new(Semaphore::new(password_workers)),
             rate: Arc::new(Mutex::new((Instant::now(), 0))),
             access: Arc::new(RwLock::new(())),
-            running_settings,
         }
     }
 
@@ -161,7 +153,6 @@ pub fn router(state: AdminState) -> Router {
         .route("/admin/api/status", get(status))
         .route("/admin/api/logs", get(logs))
         .route("/admin/api/version", get(version))
-        .route("/admin/api/settings", get(settings).put(save_settings))
         .route("/admin/api/administrators", get(administrators))
         .route(
             "/admin/api/administrators/{username}",
@@ -691,46 +682,6 @@ async fn status(State(state): State<AdminState>) -> Response {
     Json(snapshot).into_response()
 }
 
-async fn settings(State(state): State<AdminState>) -> Response {
-    match tokio::task::spawn_blocking(move || {
-        let saved = Database::existing(state.path)?.settings()?;
-        let active = state
-            .running_settings
-            .ok_or("running settings unavailable")?;
-        Ok::<_, &'static str>(serde_json::json!({
-            "restart_required": saved != active,
-            "saved": saved, "active": active,
-            "read_only": Settings::read_only_keys(),
-        }))
-    })
-    .await
-    {
-        Ok(Ok(value)) => Json(value).into_response(),
-        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
-}
-
-async fn save_settings(
-    State(state): State<AdminState>,
-    Extension(identity): Extension<AdminIdentity>,
-    Json(settings): Json<Settings>,
-) -> Response {
-    let Ok(permit) = state.workers.clone().try_acquire_owned() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    match tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let _write_access = identity.write_access;
-        Database::existing(state.path)?.save_settings(&settings)
-    })
-    .await
-    {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Err(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UserEdit {
@@ -925,7 +876,6 @@ mod tests {
             "/admin/api/status",
             "/admin/api/logs",
             "/admin/api/version",
-            "/admin/api/settings",
             "/admin/api/administrators",
         ] {
             let response = app
@@ -1254,68 +1204,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn settings_persist_atomically_report_restart_and_cannot_enable_anonymous_access() {
-        let (directory, state, receiver) = fixture();
-        let database = Database::existing(directory.0.join("policy.json")).unwrap();
-        let original = database.settings().unwrap();
-        let app = router(state);
-        let response = app
-            .clone()
-            .oneshot(request("/admin/api/settings", "GET", true, ""))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), 16_384).await.unwrap();
-        let snapshot: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(snapshot["restart_required"], false);
-        assert_eq!(snapshot["saved"]["DASS_MAX_UNAUTHENTICATED_SESSIONS"], "0");
-        let mut changed = original.clone();
-        changed.0.insert("DASS_MAX_SESSIONS".into(), "64".into());
-        let response = app
-            .clone()
-            .oneshot(request(
-                "/admin/api/settings",
-                "PUT",
-                true,
-                &serde_json::to_string(&changed).unwrap(),
-            ))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        assert_eq!(database.settings().unwrap().0["DASS_MAX_SESSIONS"], "64");
-        assert!(!receiver.has_changed().unwrap()); // no hot reload/disconnection
-        let response = app
-            .clone()
-            .oneshot(request("/admin/api/settings", "GET", true, ""))
-            .await
-            .unwrap();
-        let body = to_bytes(response.into_body(), 16_384).await.unwrap();
-        let snapshot: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(snapshot["restart_required"], true);
-        assert_eq!(snapshot["active"]["DASS_MAX_SESSIONS"], "128");
-        for (key, value) in [
-            ("DASS_MAX_UNAUTHENTICATED_SESSIONS", "1"),
-            ("DASS_ADMIN_DATA_FILE", "/elsewhere"),
-            ("DASS_MAX_SESSIONS", "0"),
-        ] {
-            let mut invalid = changed.clone();
-            invalid.0.insert(key.into(), value.into());
-            let response = app
-                .clone()
-                .oneshot(request(
-                    "/admin/api/settings",
-                    "PUT",
-                    true,
-                    &serde_json::to_string(&invalid).unwrap(),
-                ))
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-            assert!(database.settings().unwrap() == changed);
-        }
-    }
-
     fn with_authorization(mut request: Request, value: &'static str) -> Request {
         request
             .headers_mut()
@@ -1528,7 +1416,7 @@ mod tests {
         };
         assert_eq!(
             app.clone()
-                .oneshot(alice_request("/admin/api/settings", "GET", ""))
+                .oneshot(alice_request("/admin/api/status", "GET", ""))
                 .await
                 .unwrap()
                 .status(),
@@ -1555,9 +1443,7 @@ mod tests {
                 .is_ok()
         );
         for (path, method, body) in [
-            ("/admin/api/settings", "GET", ""),
             ("/admin/api/logs", "GET", ""),
-            ("/admin/api/settings", "PUT", "{}"),
             (
                 "/admin/api/users/bob",
                 "PUT",

@@ -1,7 +1,8 @@
 # SQLite configuration and migration
 
-Discord Alternative ScreenShare (DASS) stores user accounts with administrator
-roles, legacy invitations and resource/LAN admission settings in SQLite.
+Discord Alternative ScreenShare (DASS) stores user accounts (with administrator
+roles) and legacy invitations in SQLite. Resource limits are compiled into the
+binaries — there is no settings table and nothing limit-shaped to configure.
 This change is **not runtime-accepted or production-ready**. Existing security,
 E2EE, interoperability and readiness limitations are unchanged.
 
@@ -20,8 +21,7 @@ On the first launch with no migrated database, one SQLite transaction:
    Alternatively, `DASS_INVITE_FILE` imports legacy invitations without converting
    them to accounts. Conflicting account/invitation modes are rejected.
 3. Imports legacy `DASS_ADMIN_USERS` before unifying the account tables.
-4. Imports the settings below, using bounded defaults for unset values.
-5. In account mode, if no administrators were imported, seeds `admin` / `admin`
+4. In account mode, if no administrators were imported, seeds `admin` / `admin`
    with a mandatory password-change flag. It is never re-created on routine restarts.
 6. Upgrades to schema version 3, storing one password hash and role per account
    in `users`. Existing version-1 and version-2 databases upgrade transactionally.
@@ -31,6 +31,10 @@ On the first launch with no migrated database, one SQLite transaction:
    passwords and setup flags. For example, if you already had a regular `admin`
    and no imported administrator, initial setup uses `legacy-admin-1` instead
    of `admin` if that name is free. No regular account gains privileges during migration.
+7. Upgrades to schema version 4, dropping the former operator-settings table.
+   On databases that never had one created in the same transaction this is a
+   no-op; accounts, administrators and metadata are untouched. Schema versions
+   1–3 upgrade transactionally through the same path.
 
 Malformed, oversized, unsupported-version or unreadable legacy inputs abort the
 import. Existing source files are not changed or deleted. A failed transaction
@@ -39,15 +43,15 @@ databases fail closed and are **never** replaced by environment seeds.
 
 Once committed, SQLite wins on every restart—even if environment credentials
 or legacy files are changed, deleted or invalid. Remove migrated credentials
-from `.secrets/backend.env` after verifying the import and backup. Removing
+from `.env` after verifying the import and backup. Removing
 `DASS_ADMIN_USERS` no longer disables administrators already stored in SQLite.
 Legacy `create-user`/`create-admin` commands remain import utilities, not live
 configuration editors. SIGHUP no longer reloads invitation JSON; restart to load
 offline database changes.
 
 `DASS_DATABASE_FILE` locates the database (default `/var/lib/dass/dass.sqlite3`).
-It remains an environment/bootstrap input, as do TLS paths, the listen address,
-transport mode, RTC opt-in, bind/advertised addresses and UDP ports. The database
+It remains an environment/bootstrap input, as do TLS paths, the listen address
+and the advertised media address. The database
 must live in a persistent, writable directory for SQLite's rollback journal;
 do not mount only its file read-only. Compose retains the non-root UID/GID
 10001, read-only root filesystem and existing resource/security restrictions.
@@ -82,42 +86,31 @@ Imported or existing administrators keep their passwords and are not reset to
 the default. Invitation-mode databases do not seed an administrator or enable
 the account-management panel. Offline `set-admin` is available for recovery.
 
-## Settings page
+## Resource limits (compiled in)
 
-Open `/admin/settings` using an account with the administrator role. The page shows
-saved values and, when different, the running values. Saves validate the whole
-configuration and commit it atomically. **Restart the backend to apply edits**;
-there is no automatic restart or partial live application. Account edits still
-apply immediately and disconnect existing DASS sessions.
+There is no settings page and no settings table (schema 4 drops it). The
+bounds that used to be operator-configurable are now constants in the
+binaries:
 
-| SQLite setting | Default | Accepted values |
-| --- | --- | --- |
-| `DASS_MAX_CONCURRENT_REQUESTS` | 128 | 1–1024 |
-| `DASS_MAX_CONTROL_MESSAGE_BYTES` | 16384 | 1024–16384 |
-| `DASS_MAX_SESSIONS` | 128 | 1–4096 authenticated sessions |
-| `DASS_MAX_UNAUTHENTICATED_SESSIONS` | 0 | Read-only: anonymous access is prohibited |
-| `DASS_MAX_LOGIN_HANDSHAKES` | 16 | 1–256 short-lived login handshakes |
-| `DASS_MAX_TCP_CONNECTIONS` | 128 | 1–4096 |
-| `DASS_MAX_PASSWORD_VERIFICATIONS` | 2 | 1–16 per existing verification pool |
-| `DASS_ADMIN_DATA_FILE` | `/var/lib/dass/policy.json` | Read-only legacy import provenance, not live storage |
-| `DASS_RTC_AUTO_LAN_PEERS` | false | `true` or `false`; local mode only |
-| `DASS_RTC_ALLOWED_PEERS` | empty | Up to 16 comma-separated safe, exact IP:port endpoints |
-| `DASS_RTC_TRUSTED_CLIENT_IPS` | empty | Up to 16 comma-separated safe IP addresses |
-| `DASS_MAX_MEDIA_SESSIONS` | 4 | 1–64 |
-| `DASS_MAX_PACKETS_PER_SECOND` | 2000 | 1–20000 per media session |
-| `DASS_MAX_INGRESS_BYTES_PER_SECOND` | 2000000 | 1–20000000 per media session |
-| `DASS_MAX_EGRESS_BYTES_PER_SECOND` | 4000000 | 1–40000000 per media session |
+| Limit | Value |
+| --- | --- |
+| Concurrent HTTP requests | 128 |
+| Control message bytes | 16384 |
+| Authenticated signaling sessions | 128 |
+| Login handshakes | 16 |
+| Accepted TCP connections | 128 |
+| Concurrent password verifications | 2 |
+| Concurrent media sessions (publishers + viewers) | 16 |
+| Media packets per session per second | 2000 |
+| Media ingress bytes per session per second | 2,000,000 |
+| Media egress bytes per session per second | 4,000,000 |
 
-The previous `DASS_MAX_UNAUTHENTICATED_SESSIONS` limited **login handshakes**.
-Migration moves a nonzero legacy value to `DASS_MAX_LOGIN_HANDSHAKES` unless that
-new setting was explicitly supplied, and fixes anonymous access at zero. Login
-still has its existing deadline and cannot join rooms or access media before
-successful authentication. Zero never means unlimited admission.
-
-Legacy control-message limits up to 65536 are clamped to the existing signaling
-ceiling of 16384 during migration. Invalid/zero limits are rejected. All stored
-limits and peer lists are validated even while RTC is disabled. Public mode
-rejects LAN trust settings. These settings do not edit host firewall rules.
+Anonymous access remains impossible (zero unauthenticated sessions, always).
+Media admission is bound to each authenticated session's observed signaling
+peer; there are no LAN allowlists to configure, and no setting here edits host
+firewall rules. (Databases from before schema 4 may still contain the old
+`settings` table until first upgraded startup drops it; its rows are ignored
+from then on.)
 
 ## Provision accounts without hand-writing hashes or JSON
 

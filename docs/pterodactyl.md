@@ -74,31 +74,30 @@ All default persistent state is under the Wings server mount:
 Back up the data directory using a SQLite-consistent backup procedure or stop
 the server first. Preserve file permissions; the entrypoint uses `umask 077` for
 new files. Do not override data paths outside `/home/container` if they must
-survive recreation. Existing databases retain their stored settings; environment
+survive recreation. Existing databases keep their accounts; environment
 variables seed only the initial migration. See [SQLite provisioning](sqlite.md).
 
-There is deliberately no automatic plaintext opt-in. Configure both
+There is no plaintext mode. Configure both
 `DASS_TLS_CERT_FILE=/home/container/tls/fullchain.pem` and
 `DASS_TLS_KEY_FILE=/home/container/tls/privkey.pem`, and upload certificates
 readable by the Wings runtime UID. Restart after certificate renewal.
-Do not set `DASS_INSECURE_LOCAL_DEV=true` on a publicly allocated server.
 
-For the experimental Internet media path also configure:
+Media is always enabled. The Wings image has no Compose layer in front of
+it, so the media wiring variables are set directly:
 
 ```text
-DASS_TRANSPORT_MODE=public
-DASS_RTC_SPIKE=true
 DASS_RTC_BIND_IP=0.0.0.0
 DASS_RTC_ADVERTISED_IP=<literal public IPv4 of the node>
 DASS_RTC_FIRST_PORT=<first of the two allocated UDP ports>
 ```
 
-Do not enable LAN allowlists in public mode. Direct TLS signaling must preserve
+Direct TLS signaling must preserve
 the client's source IP; an ordinary HTTP reverse proxy is unsupported for this
 media admission model. Keep initial administration private: new account-mode
 databases without imported administrators start with `admin` / `admin` and
-require a password change. Configure accounts and resource limits through the
-[control panel](control-panel.md); do not expose default credentials publicly.
+require a password change. Configure accounts through the
+[control panel](control-panel.md) (resource limits are compiled in);
+do not expose default credentials publicly.
 TLS/SRTP does not provide server-untrusted E2EE.
 
 ## Entrypoint behavior and validation

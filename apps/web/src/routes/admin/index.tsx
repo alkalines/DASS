@@ -63,9 +63,8 @@ function AdminOverviewPage() {
               </TableBody>
             </Table>
             <p className="text-sm text-muted-foreground">
-              Manage users in <Link to="/admin/users" className="underline">Users</Link>, live streams in{" "}
-              <Link to="/admin/streams" className="underline">Streams</Link>, and settings in{" "}
-              <Link to="/admin/settings" className="underline">Settings</Link>.
+              Manage users in <Link to="/admin/users" className="underline">Users</Link> and live streams in{" "}
+              <Link to="/admin/streams" className="underline">Streams</Link>.
             </p>
           </>
         ) : null}

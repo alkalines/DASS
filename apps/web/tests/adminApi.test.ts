@@ -4,7 +4,6 @@ import {
   createAdminFetch,
   errorMessage,
   getVersion,
-  saveSettings,
   saveUser,
   validateAdminPassword,
   validatePasswordConfirmation,
@@ -54,21 +53,11 @@ describe("admin API client", () => {
     expect(errorMessage(caught)).toBe("Password must contain 12–512 UTF-8 bytes.");
 
     const lastAdmin = (async () => new Response("cannot remove the last administrator", { status: 400 })) as unknown as typeof fetch;
-    const settingsError = await saveSettings({}, lastAdmin).then(
+    const removeError = await saveUser("alice", { password: null, display_name: null }, lastAdmin).then(
       () => undefined,
       (error: unknown) => error,
     );
-    expect(errorMessage(settingsError)).toBe("cannot remove the last administrator");
-  });
-
-  test("settings save sends the bare settings map", async () => {
-    let body = "";
-    const fetchImpl = (async (_url: string, init?: RequestInit) => {
-      body = init?.body as string;
-      return new Response(null, { status: 204 });
-    }) as unknown as typeof fetch;
-    await saveSettings({ DASS_MAX_SESSIONS: "64" }, fetchImpl);
-    expect(JSON.parse(body)).toEqual({ DASS_MAX_SESSIONS: "64" });
+    expect(errorMessage(removeError)).toBe("cannot remove the last administrator");
   });
 
   test("password form helpers mirror the backend policy boundaries", () => {

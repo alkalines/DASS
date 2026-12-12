@@ -97,7 +97,7 @@ export function signalingFailureMessage(error: unknown): string {
         return "You already have an active connection in every DASS slot for this account (directory, sharing and up to 16 watched streams) [rejected:replay]. An account is meant for one client: close DASS in any other client using it, or wait a few seconds for old connections to close. Your credentials were kept; no Discord fallback.";
     }
     if (error instanceof SpikeSignalingError && error.code === "rejected:overloaded") {
-        return "The DASS backend is at capacity or rate-limiting requests [rejected:overloaded]. Each publisher and viewer uses a separate media slot; ask the administrator to check DASS_MAX_MEDIA_SESSIONS, including saved database settings. Retry later; your credentials were kept. No Discord fallback.";
+        return "The DASS backend is at capacity or rate-limiting requests [rejected:overloaded]. Each publisher and viewer uses a separate media slot. Retry later; your credentials were kept. No Discord fallback.";
     }
     if (error instanceof SpikeSignalingError && (error.code === "expired" || error.code === "server:expired")) {
         return "DASS connection expired. Retry to authenticate again; your credentials were kept. No Discord fallback.";

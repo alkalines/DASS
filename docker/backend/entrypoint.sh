@@ -5,13 +5,22 @@ if (( $# > 0 )); then
     exec /usr/local/bin/dass-backend "$@"
 fi
 
-if [[ ${DASS_INSECURE_LOCAL_DEV:-} == true ]]; then
-    backend_url=http://127.0.0.1:8080
-    signaling_url=ws://127.0.0.1:8080/v1/ws
-else
-    backend_url=https://127.0.0.1:8080
-    signaling_url=
+# Production only: TLS always terminates at the Rust backend. The web UI
+# talks to it over container-loopback HTTPS using the server certificate,
+# and the browser signaling endpoint is derived by dass-web from the
+# normal web URL below (https://host:port -> wss://host:port/v1/ws).
+# Each default can be overridden explicitly in .env.
+advertised="${DASS_ADVERTISED_IP:-127.0.0.1}"
+advertised_host="$advertised"
+if [[ $advertised == *:* && $advertised != \[* ]]; then
+    advertised_host="[$advertised]"
 fi
+backend_url="${DASS_BACKEND_URL:-https://127.0.0.1:8080}"
+# A legacy full DASS_SIGNALING_URL override is still accepted as the value;
+# dass-web normalizes either form.
+web_url="${DASS_WEB_URL:-${DASS_SIGNALING_URL:-https://${advertised_host}:8080}}"
+backend_tls_ca_file="${DASS_BACKEND_TLS_CA_FILE:-${DASS_TLS_CERT_FILE:-/run/dass/cert.pem}}"
+backend_tls_server_name="${DASS_BACKEND_TLS_SERVER_NAME:-$advertised}"
 
 backend_pid=
 web_pid=
@@ -38,10 +47,10 @@ backend_pid=$!
 # no separate web port is published. Its stdout/stderr stay inherited, so
 # startup and per-request logs appear in `docker logs`.
 /usr/bin/env -i HOST=127.0.0.1 PORT=3000 \
-    DASS_BACKEND_URL="${DASS_BACKEND_URL:-${DASS_WEB_DEFAULT_BACKEND_URL:-$backend_url}}" \
-    DASS_BACKEND_TLS_CA_FILE="${DASS_BACKEND_TLS_CA_FILE:-${DASS_WEB_DEFAULT_TLS_CA_FILE:-}}" \
-    DASS_BACKEND_TLS_SERVER_NAME="${DASS_BACKEND_TLS_SERVER_NAME:-${DASS_WEB_DEFAULT_TLS_SERVER_NAME:-}}" \
-    DASS_SIGNALING_URL="${DASS_SIGNALING_URL:-${DASS_PUBLIC_SIGNALING_URL:-${DASS_WEB_DEFAULT_SIGNALING_URL:-$signaling_url}}}" \
+    DASS_BACKEND_URL="$backend_url" \
+    DASS_BACKEND_TLS_CA_FILE="$backend_tls_ca_file" \
+    DASS_BACKEND_TLS_SERVER_NAME="$backend_tls_server_name" \
+    DASS_WEB_URL="$web_url" \
     /usr/local/bin/dass-web &
 web_pid=$!
 

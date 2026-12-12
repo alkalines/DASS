@@ -27,7 +27,13 @@ export function parseBackendUrl(value: string | undefined): string | undefined {
   return url.origin;
 }
 
-/** Normalize a configured signaling endpoint to a full wss/ws URL. */
+/**
+ * Normalize a configured web/signaling URL to a full wss/ws URL: a normal
+ * web origin (`https://example.com:8080` or loopback
+ * `http://127.0.0.1:8080`) becomes `wss://example.com:8080/v1/ws`
+ * (`ws://` on loopback); an already-complete signaling URL is accepted
+ * as-is. Plain `http`/`ws` off-loopback is refused.
+ */
 export function normalizeSignalingUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
   let url: URL;
@@ -50,10 +56,24 @@ export function normalizeSignalingUrl(value: string | undefined): string | undef
   return url.href;
 }
 
+/**
+ * Resolve the browser signaling URL from the environment. Operators
+ * configure the normal web URL (`DASS_WEB_URL`, e.g.
+ * `https://example.com:8080`), which is transformed to its `wss://` form;
+ * `DASS_SIGNALING_URL`/`DASS_PUBLIC_SIGNALING_URL` remain accepted as
+ * fallbacks for standalone/dev runs that hand over a full ws(s) URL.
+ */
+export function signalingUrlFromEnv(env: EnvLike): string | undefined {
+  return (
+    normalizeSignalingUrl(env.DASS_WEB_URL) ??
+    normalizeSignalingUrl(env.DASS_SIGNALING_URL) ??
+    normalizeSignalingUrl(env.DASS_PUBLIC_SIGNALING_URL)
+  );
+}
+
 export function readRuntimeConfig(env: EnvLike = process.env): RuntimeWebConfig {
   const backendUrl = parseBackendUrl(env.DASS_BACKEND_URL);
-  const signalingUrl =
-    normalizeSignalingUrl(env.DASS_SIGNALING_URL) ?? normalizeSignalingUrl(env.DASS_PUBLIC_SIGNALING_URL);
+  const signalingUrl = signalingUrlFromEnv(env);
   // No STUN/TURN configuration exists by design: the browser peer always
   // uses an empty ICE server list and the backend learns media endpoints
   // peer-reflexively from credential-valid connectivity checks.

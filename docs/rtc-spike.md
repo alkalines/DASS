@@ -117,7 +117,11 @@ cleanup, not the real Equibop two-client gate.
 
 ## Experimental configuration and lifecycle
 
-The normal server configuration is unchanged unless `DASS_RTC_SPIKE=true`.
+The media transport is now always enabled with TLS; the former
+`DASS_RTC_SPIKE` opt-in and the exact-endpoint allowlist below have been
+removed in favor of observed-peer admission (see
+[public transport](public-transport.md)). The table records the historical
+spike configuration:
 Enabling it requires TLS, an invite file, and all these explicit settings:
 
 | Variable | Meaning |

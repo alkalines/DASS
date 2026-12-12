@@ -29,11 +29,10 @@ Discord cannot receive the stream.
    fails closed; a successful login remains memory-only. Ordinary plugin settings,
    URLs and Discord never receive the password. There is no client room field:
    media uses the current Discord call's channel ID as its DASS context.
-4. Enable `DASS_RTC_AUTO_LAN_PEERS=true` in the backend configuration (the new
-   account Compose overlay does this). The backend binds incoming candidate ports
-   to the observed authenticated WSS LAN IP. No manual client-IP or port updates
-   are needed for new shares/viewers. It does not change firewall rules or work
-   around proxy/NAT address mismatches. Static allowlist modes remain available.
+4. No backend admission setting exists to enable: the backend always binds
+   incoming candidate ports to the observed authenticated WSS peer IP. No
+   manual client-IP or port updates are needed for new shares/viewers. It
+   does not change firewall rules or work around proxy/NAT address mismatches.
 5. **Forget saved account**, under **Show advanced options**, clears the account and deletes remembered
    ciphertext. Logout/disable/backend change clear in-memory passwords and media,
    but retain explicitly remembered ciphertext for the next load. Voice-context

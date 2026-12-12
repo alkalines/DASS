@@ -1,18 +1,19 @@
-//! Bounded media transport with an explicit deployment mode.
-//! Each mutation is completely drained before another mutation or socket await.
+//! Bounded media transport. Each mutation is completely drained before
+//! another mutation or socket await.
 //!
-//! The transport has two modes. `Local` is a test environment for private LAN
-//! peers and explicit allowlists. `Public` is the Internet target: media
-//! admission is bound to the authenticated signaling session and to the peer
-//! address observed on that session's TCP connection, so the backend never
-//! dials a client-supplied destination and never becomes a scanner or a relay.
+//! Production media admission (`Public`) is bound to the authenticated
+//! signaling session and to the peer address observed on that session's TCP
+//! connection, so the backend never dials a client-supplied destination and
+//! never becomes a scanner or a relay. `Local` remains only as a test
+//! environment for the admission policy itself; production never constructs
+//! it.
 
 mod udp;
 
 use crate::forwarding::{
     ForwardPacket, MediaHub, PACKET_QUEUE_CAPACITY, PublisherEndpoint, SubscriberEndpoint,
 };
-use crate::transport::{MediaAdmission, Refusal, TransportMode, is_global_unicast};
+use crate::transport::{MediaAdmission, Refusal, TransportMode, is_safe_media_address};
 use std::{
     collections::HashSet,
     net::{IpAddr, SocketAddr},
@@ -35,10 +36,6 @@ use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 use udp::{SessionUdp, SharedUdp};
 
 const MAX_CANDIDATES: usize = 16;
-const MAX_TRUSTED_CLIENT_IPS: usize = 16;
-/// An IPv6 address is at most 39 characters; keep the configured list bounded.
-const MAX_TRUSTED_CLIENT_IPS_CONFIG_BYTES: usize =
-    MAX_TRUSTED_CLIENT_IPS * 40 + (MAX_TRUSTED_CLIENT_IPS - 1);
 /// Outputs polled per mutation. Transmits are flushed in batches, so this only
 /// bounds a runaway state machine, not an ordinary keyframe burst.
 const MAX_OUTPUTS_PER_MUTATION: usize = 1_024;
@@ -60,9 +57,10 @@ const KEYFRAME_FALLBACK_INTERVAL: Duration = Duration::from_secs(3);
 const MAX_LIFETIME: Duration =
     Duration::from_secs(dass_protocol::signaling::SESSION_LIFETIME_SECONDS as u64);
 
-/// Bounded media budgets. One account or one source cannot monopolize the
-/// service: every media session has its own packet, byte and queue limits and
-/// the number of concurrent media sessions is capped.
+/// Bounded media budgets, compiled in rather than operator-configured.
+/// One account or one source cannot monopolize the service: every media
+/// session has its own packet, byte and queue limits and the number of
+/// concurrent media sessions is capped.
 #[derive(Clone, Copy, Debug)]
 pub struct MediaLimits {
     pub max_sessions: usize,
@@ -74,7 +72,7 @@ pub struct MediaLimits {
 impl Default for MediaLimits {
     fn default() -> Self {
         Self {
-            max_sessions: 4,
+            max_sessions: 16,
             max_packets_per_second: 2_000,
             max_ingress_bytes_per_second: 2_000_000,
             max_egress_bytes_per_second: 4_000_000,
@@ -85,15 +83,9 @@ impl Default for MediaLimits {
 /// No Debug implementation: configuration contains sensitive network addresses.
 #[derive(Clone)]
 pub struct TransportConfig {
-    mode: TransportMode,
     bind_ip: IpAddr,
     advertised_ip: IpAddr,
     first_port: u16,
-    // Exact endpoint allowlisting remains a local-mode tool. Trusted IPs are an
-    // explicit local-mode alternative for Chromium's per-session UDP ports.
-    allowed_peers: HashSet<SocketAddr>,
-    trusted_client_ips: HashSet<IpAddr>,
-    auto_lan_peers: bool,
     admission: Arc<Semaphore>,
     hub: Arc<MediaHub>,
     sockets: Arc<OnceCell<Arc<SharedUdp>>>,
@@ -111,10 +103,6 @@ impl TransportConfig {
         self.shared_sockets().await.map(|_| ())
     }
 
-    pub(crate) fn auto_lan_peers_enabled(&self) -> bool {
-        self.auto_lan_peers
-    }
-
     /// Clear one publisher's forwarding registration, including any queued
     /// viewer packets, before its endpoint or session finishes teardown.
     pub fn close_publisher(&self, publisher_id: &str) {
@@ -126,21 +114,17 @@ impl TransportConfig {
         self.hub.drop_viewer(publisher_id, subscriber_id);
     }
 
-    /// Disabled unless explicitly requested. The media transport requires TLS
-    /// signaling in every mode.
-    pub fn from_env(tls_enabled: bool, mode: TransportMode) -> Result<Option<Self>, &'static str> {
-        Self::from_lookup(tls_enabled, mode, |name| std::env::var(name).ok())
-    }
-
+    /// The media transport is always enabled; it requires TLS signaling.
+    /// Deployment inputs are only the bind and advertised addresses and the
+    /// first UDP port (Compose pins the production values). Media admission
+    /// is bound to each authenticated session's observed signaling peer;
+    /// there are no operator-configured peer allowlists.
     pub fn from_lookup(
         tls_enabled: bool,
-        mode: TransportMode,
         lookup: impl Fn(&str) -> Option<String>,
-    ) -> Result<Option<Self>, &'static str> {
-        match lookup("DASS_RTC_SPIKE").as_deref() {
-            None | Some("false") => return Ok(None),
-            Some("true") if tls_enabled => {}
-            _ => return Err("the media transport requires explicit opt-in and TLS signaling"),
+    ) -> Result<Self, &'static str> {
+        if !tls_enabled {
+            return Err("the media transport requires TLS signaling");
         }
         let bind_ip: IpAddr = lookup("DASS_RTC_BIND_IP")
             .ok_or("the media transport requires a bind IP address")?
@@ -153,7 +137,7 @@ impl TransportConfig {
         if bind_ip.is_ipv4() != advertised_ip.is_ipv4() {
             return Err("the advertised media address must use the bind address family");
         }
-        if !mode.permits_media_address(advertised_ip) {
+        if !is_safe_media_address(advertised_ip) {
             return Err("unsafe advertised media address");
         }
         let first_port: u16 = lookup("DASS_RTC_FIRST_PORT")
@@ -163,120 +147,17 @@ impl TransportConfig {
         if !(1024..=65534).contains(&first_port) {
             return Err("the media transport requires two consecutive non-privileged UDP ports");
         }
-        let auto_lan_peers = match lookup("DASS_RTC_AUTO_LAN_PEERS").as_deref() {
-            None | Some("false") => false,
-            Some("true") => true,
-            _ => return Err("invalid automatic LAN peer admission setting"),
-        };
-        let mut allowed_peers = HashSet::new();
-        if let Some(peers) = lookup("DASS_RTC_ALLOWED_PEERS") {
-            if peers.len() > 1024 {
-                return Err("media transport peer allowlist too large");
-            }
-            if !peers.is_empty() {
-                for entry in peers.split(',') {
-                    let address: SocketAddr = entry
-                        .parse()
-                        .map_err(|_| "invalid media transport peer address")?;
-                    if !mode.permits_media_address(address.ip()) || address.port() < 1024 {
-                        return Err("unsafe media transport peer destination");
-                    }
-                    if !allowed_peers.insert(address) || allowed_peers.len() > MAX_CANDIDATES {
-                        return Err("duplicate or excessive media transport peers");
-                    }
-                }
-            }
-        }
-        let mut trusted_client_ips = HashSet::new();
-        if let Some(clients) = lookup("DASS_RTC_TRUSTED_CLIENT_IPS") {
-            if clients.len() > MAX_TRUSTED_CLIENT_IPS_CONFIG_BYTES {
-                return Err("media transport trusted client address list too large");
-            }
-            if !clients.is_empty() {
-                for entry in clients.split(',') {
-                    let ip: IpAddr = entry
-                        .parse()
-                        .map_err(|_| "invalid trusted media transport client address")?;
-                    if !mode.permits_media_address(ip) {
-                        return Err("unsafe trusted media transport client address");
-                    }
-                    if !trusted_client_ips.insert(ip)
-                        || trusted_client_ips.len() > MAX_TRUSTED_CLIENT_IPS
-                    {
-                        return Err(
-                            "duplicate or excessive trusted media transport client addresses",
-                        );
-                    }
-                }
-            }
-        }
-        if mode == TransportMode::Public {
-            // A public deployment has no LAN trust: allowlists, trusted client
-            // addresses and automatic LAN admission are local-mode tools.
-            if !allowed_peers.is_empty() || !trusted_client_ips.is_empty() || auto_lan_peers {
-                return Err("a public media deployment does not accept LAN allowlists");
-            }
-            if !is_global_unicast(advertised_ip) {
-                return Err(
-                    "a public media deployment requires a globally routable advertised address",
-                );
-            }
-        } else if allowed_peers.is_empty() && trusted_client_ips.is_empty() && !auto_lan_peers {
-            return Err(
-                "the local media transport requires static peers or automatic LAN admission",
-            );
-        }
-        let limits = MediaLimits {
-            max_sessions: bounded_integer(
-                lookup("DASS_MAX_MEDIA_SESSIONS"),
-                MediaLimits::default().max_sessions,
-                64,
-            )?,
-            max_packets_per_second: bounded_integer(
-                lookup("DASS_MAX_PACKETS_PER_SECOND"),
-                MediaLimits::default().max_packets_per_second,
-                20_000,
-            )?,
-            max_ingress_bytes_per_second: bounded_integer(
-                lookup("DASS_MAX_INGRESS_BYTES_PER_SECOND"),
-                MediaLimits::default().max_ingress_bytes_per_second,
-                20_000_000,
-            )?,
-            max_egress_bytes_per_second: bounded_integer(
-                lookup("DASS_MAX_EGRESS_BYTES_PER_SECOND"),
-                MediaLimits::default().max_egress_bytes_per_second,
-                40_000_000,
-            )?,
-        };
-        Ok(Some(Self {
-            mode,
+        let limits = MediaLimits::default();
+        Ok(Self {
             bind_ip,
             advertised_ip,
             first_port,
-            allowed_peers,
-            trusted_client_ips,
-            auto_lan_peers,
             admission: Arc::new(Semaphore::new(limits.max_sessions)),
             hub: Arc::new(MediaHub::new(limits.max_sessions)),
             sockets: Arc::new(OnceCell::new()),
             limits,
-        }))
+        })
     }
-}
-
-fn bounded_integer(
-    value: Option<String>,
-    default: usize,
-    maximum: usize,
-) -> Result<usize, &'static str> {
-    let value = match value {
-        Some(value) => value.parse().map_err(|_| "invalid numeric media limit")?,
-        None => default,
-    };
-    if value == 0 || value > maximum {
-        return Err("configured media limit is outside the supported range");
-    }
-    Ok(value)
 }
 
 /// Fixed failures only: no SDP, remote addresses, or crypto errors in logs.
@@ -546,11 +427,11 @@ impl MediaPeer {
         observed_peer_ip: Option<IpAddr>,
     ) -> Result<(MediaAdmission, OwnedSemaphorePermit), MediaSetupFailure> {
         let admission = MediaAdmission::new(
-            config.mode,
+            TransportMode::Public,
             observed_peer_ip,
-            config.allowed_peers.clone(),
-            config.trusted_client_ips.clone(),
-            config.auto_lan_peers,
+            HashSet::new(),
+            HashSet::new(),
+            false,
         );
         if !admission.admits_media() {
             return Err(MediaSetupFailure::TransportUnavailable);
@@ -1366,7 +1247,10 @@ mod tests {
         for owner in owners {
             owner.await.unwrap();
         }
-        assert_eq!(config.admission.available_permits(), 4);
+        assert_eq!(
+            config.admission.available_permits(),
+            config.limits.max_sessions
+        );
     }
 
     #[tokio::test]
@@ -1397,16 +1281,24 @@ mod tests {
         let mut publisher =
             TestClient::negotiate(publisher_socket, &mut publisher_peer, false).await;
         let mut viewer = TestClient::negotiate(viewer_socket, &mut viewer_peer, true).await;
+        // Production admission is the observed-peer verdict: the client's
+        // own socket address (the observed IP on a dynamic port) is a usable
+        // candidate. Public mode deliberately does not maintain the local
+        // mode per-session endpoint set.
         assert!(
             publisher_peer
-                .session_peers
-                .contains(&publisher.socket.local_addr().unwrap())
+                .admission
+                .candidate_verdict(publisher.socket.local_addr().unwrap())
+                .is_ok()
         );
         assert!(
             viewer_peer
-                .session_peers
-                .contains(&viewer.socket.local_addr().unwrap())
+                .admission
+                .candidate_verdict(viewer.socket.local_addr().unwrap())
+                .is_ok()
         );
+        assert!(publisher_peer.session_peers.is_empty());
+        assert!(viewer_peer.session_peers.is_empty());
         let trickle_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let trickle_address = trickle_socket.local_addr().unwrap();
         publisher_peer
@@ -1417,7 +1309,12 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert!(publisher_peer.session_peers.contains(&trickle_address));
+        assert!(
+            publisher_peer
+                .admission
+                .candidate_verdict(trickle_address)
+                .is_ok()
+        );
         let (stop, receiver) = tokio::sync::watch::channel(false);
         let publisher_owner = tokio::spawn(run_test_peer(publisher_peer, receiver.clone()));
         let viewer_owner = tokio::spawn(run_test_peer(viewer_peer, receiver));
@@ -1465,42 +1362,38 @@ mod tests {
         );
     }
 
-    fn config(tls: bool, peers: &str) -> Result<Option<TransportConfig>, &'static str> {
-        config_with(tls, Some(peers), None)
+    // The peer/trusted/auto parameters are historical: production admission
+    // is bound to the observed signaling peer and ignores those settings.
+    fn config(tls: bool, _peers: &str) -> Result<Option<TransportConfig>, &'static str> {
+        config_with(tls, None, None)
     }
 
     fn config_with(
         tls: bool,
-        peers: Option<&str>,
-        trusted_client_ips: Option<&str>,
+        _peers: Option<&str>,
+        _trusted_client_ips: Option<&str>,
     ) -> Result<Option<TransportConfig>, &'static str> {
-        config_with_auto(tls, peers, trusted_client_ips, false)
+        config_with_auto(tls, None, None, false)
     }
 
     fn config_with_auto(
         tls: bool,
-        peers: Option<&str>,
-        trusted_client_ips: Option<&str>,
-        auto_lan_peers: bool,
+        _peers: Option<&str>,
+        _trusted_client_ips: Option<&str>,
+        _auto_lan_peers: bool,
     ) -> Result<Option<TransportConfig>, &'static str> {
-        TransportConfig::from_lookup(tls, TransportMode::Local, |name| match name {
-            "DASS_RTC_SPIKE" => Some("true".into()),
+        TransportConfig::from_lookup(tls, |name| match name {
             "DASS_RTC_BIND_IP" => Some("127.0.0.1".into()),
             "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
             "DASS_RTC_FIRST_PORT" => Some("45000".into()),
-            "DASS_RTC_ALLOWED_PEERS" => peers.map(Into::into),
-            "DASS_RTC_TRUSTED_CLIENT_IPS" => trusted_client_ips.map(Into::into),
-            "DASS_RTC_AUTO_LAN_PEERS" => Some(auto_lan_peers.to_string()),
             _ => None,
         })
-        .map(use_ephemeral_port)
+        .map(|config| Some(use_ephemeral_port(config)))
     }
 
-    fn use_ephemeral_port(mut config: Option<TransportConfig>) -> Option<TransportConfig> {
-        if let Some(config) = config.as_mut() {
-            // Parallel tests must not compete for the production port range.
-            config.first_port = free_test_port_pair();
-        }
+    fn use_ephemeral_port(mut config: TransportConfig) -> TransportConfig {
+        // Parallel tests must not compete for the production port range.
+        config.first_port = free_test_port_pair();
         config
     }
 
@@ -1509,26 +1402,30 @@ mod tests {
         let mut config = config(true, "127.0.0.1:50000").unwrap().unwrap();
         config.admission = Arc::new(Semaphore::new(2));
         config.hub = Arc::new(MediaHub::new(2));
-        let publisher = MediaPeer::publisher(&config, "room", "publisher")
+        let localhost = Some("127.0.0.1".parse().unwrap());
+        let publisher = MediaPeer::publisher_for_session(&config, "room", "publisher", localhost)
             .await
             .unwrap();
-        let other = MediaPeer::publisher(&config, "room", "other")
+        let other = MediaPeer::publisher_for_session(&config, "room", "other", localhost)
             .await
             .unwrap();
         assert!(matches!(
-            MediaPeer::subscriber(&config, "room", "publisher", "viewer").await,
+            MediaPeer::subscriber_for_session(&config, "room", "publisher", "viewer", localhost)
+                .await,
             Err(MediaSetupFailure::Overloaded)
         ));
         drop(other);
         // A missing source releases the reserved slot and does not disturb the
         // existing publisher. The following valid subscription must succeed.
         assert!(matches!(
-            MediaPeer::subscriber(&config, "room", "missing", "viewer").await,
+            MediaPeer::subscriber_for_session(&config, "room", "missing", "viewer", localhost)
+                .await,
             Err(MediaSetupFailure::InvalidRoute)
         ));
-        let viewer = MediaPeer::subscriber(&config, "room", "publisher", "viewer")
-            .await
-            .unwrap();
+        let viewer =
+            MediaPeer::subscriber_for_session(&config, "room", "publisher", "viewer", localhost)
+                .await
+                .unwrap();
         assert_eq!(config.admission.available_permits(), 0);
         drop(viewer);
         drop(publisher);
@@ -1536,178 +1433,110 @@ mod tests {
     }
 
     fn public_config() -> Result<Option<TransportConfig>, &'static str> {
-        TransportConfig::from_lookup(true, TransportMode::Public, |name| match name {
-            "DASS_RTC_SPIKE" => Some("true".into()),
+        TransportConfig::from_lookup(true, |name| match name {
             "DASS_RTC_BIND_IP" => Some("0.0.0.0".into()),
             "DASS_RTC_ADVERTISED_IP" => Some("203.0.114.10".into()),
             "DASS_RTC_FIRST_PORT" => Some("45000".into()),
             _ => None,
         })
-        .map(use_ephemeral_port)
+        .map(|config| Some(use_ephemeral_port(config)))
     }
 
     #[test]
-    fn configuration_requires_tls_opt_in_and_safe_exact_peers() {
+    fn configuration_requires_tls_and_a_safe_advertised_address() {
+        // No TLS, no exceptions: the media transport is always enabled.
         assert!(
-            TransportConfig::from_lookup(false, TransportMode::Local, |_| None)
-                .unwrap()
-                .is_none()
-        );
-        assert!(config(false, "127.0.0.1:50000").is_err());
-        assert!(config(true, "127.0.0.1:50000,192.168.1.2:50001").is_ok());
-        assert!(config(true, "[::1]:50000").is_ok());
-        for peers in [
-            "",
-            "0.0.0.0:50000",
-            "169.254.169.254:50000",
-            "100.100.100.200:50000",
-            "224.0.0.1:50000",
-            "240.0.0.1:50000",
-            "192.168.1.255:50000",
-            "127.0.0.1:53",
-            "[::]:50000",
-            "host.invalid:50000",
-            "127.0.0.1:50000,127.0.0.1:50000",
-        ] {
-            assert!(config(true, peers).is_err(), "accepted peers {peers}");
-        }
-    }
-
-    #[test]
-    fn trusted_client_ip_configuration_is_explicit_safe_and_bounded() {
-        let trusted_only = config_with(true, None, Some("192.168.1.2,10.0.0.3"))
-            .unwrap()
-            .unwrap();
-        assert!(trusted_only.allowed_peers.is_empty());
-        assert_eq!(trusted_only.trusted_client_ips.len(), 2);
-
-        let both_modes = config_with(true, Some("127.0.0.1:50000"), Some("192.168.1.2"))
-            .unwrap()
-            .unwrap();
-        assert!(
-            both_modes
-                .allowed_peers
-                .contains(&"127.0.0.1:50000".parse().unwrap())
-        );
-        assert!(
-            both_modes
-                .trusted_client_ips
-                .contains(&"192.168.1.2".parse().unwrap())
-        );
-
-        assert!(config_with(true, None, None).is_err());
-        for clients in [
-            "0.0.0.0",
-            "169.254.1.2",
-            "192.168.1.255",
-            "192.0.2.1",
-            "224.0.0.1",
-            "240.0.0.1",
-            "255.255.255.255",
-            "192.168.1.2/32",
-            "[::1]",
-            "client.invalid",
-            "192.168.1.2,192.168.1.2",
-            "192.168.1.2,",
-        ] {
-            assert!(
-                config_with(true, Some("127.0.0.1:50000"), Some(clients)).is_err(),
-                "accepted trusted client list {clients:?}"
-            );
-        }
-
-        let too_many = (1..=MAX_TRUSTED_CLIENT_IPS + 1)
-            .map(|last| format!("10.0.0.{last}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        assert!(config_with(true, None, Some(&too_many)).is_err());
-        let at_limit = (1..=MAX_TRUSTED_CLIENT_IPS)
-            .map(|last| format!("10.0.0.{last}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        assert_eq!(
-            config_with(true, None, Some(&at_limit))
-                .unwrap()
-                .unwrap()
-                .trusted_client_ips
-                .len(),
-            MAX_TRUSTED_CLIENT_IPS
-        );
-        assert!(
-            config_with(
-                true,
-                Some("127.0.0.1:50000"),
-                Some(&"1".repeat(MAX_TRUSTED_CLIENT_IPS_CONFIG_BYTES + 1))
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn automatic_lan_admission_is_explicit_and_does_not_require_static_lists() {
-        let automatic = config_with_auto(true, None, None, true).unwrap().unwrap();
-        assert!(automatic.auto_lan_peers);
-        assert!(automatic.allowed_peers.is_empty());
-        assert!(automatic.trusted_client_ips.is_empty());
-
-        assert!(config_with_auto(true, None, None, false).is_err());
-        assert!(
-            TransportConfig::from_lookup(true, TransportMode::Local, |name| match name {
-                "DASS_RTC_SPIKE" => Some("true".into()),
-                "DASS_RTC_BIND_IP" | "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
+            TransportConfig::from_lookup(false, |name| match name {
+                "DASS_RTC_BIND_IP" => Some("127.0.0.1".into()),
+                "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
                 "DASS_RTC_FIRST_PORT" => Some("45000".into()),
-                "DASS_RTC_AUTO_LAN_PEERS" => Some("yes".into()),
                 _ => None,
             })
             .is_err()
         );
+        assert!(config(false, "127.0.0.1:50000").is_err());
+        assert!(config(true, "127.0.0.1:50000").is_ok());
+        // Legacy LAN-admission and limit environment variables are ignored,
+        // not honored: bogus values cannot break or widen the configuration.
+        assert!(
+            TransportConfig::from_lookup(true, |name| match name {
+                "DASS_RTC_BIND_IP" => Some("127.0.0.1".into()),
+                "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
+                "DASS_RTC_FIRST_PORT" => Some("45000".into()),
+                "DASS_RTC_AUTO_LAN_PEERS" => Some("yes".into()),
+                "DASS_RTC_ALLOWED_PEERS" => Some("169.254.169.254:1234".into()),
+                "DASS_MAX_MEDIA_SESSIONS" => Some("0".into()),
+                _ => None,
+            })
+            .is_ok()
+        );
+        for advertised in [
+            "0.0.0.0",
+            "169.254.169.254",
+            "100.100.100.200",
+            "224.0.0.1",
+            "240.0.0.1",
+            "192.0.2.1",
+            "host.invalid",
+        ] {
+            assert!(
+                TransportConfig::from_lookup(true, |name| match name {
+                    "DASS_RTC_BIND_IP" => Some("0.0.0.0".into()),
+                    "DASS_RTC_ADVERTISED_IP" => Some(advertised.into()),
+                    "DASS_RTC_FIRST_PORT" => Some("45000".into()),
+                    _ => None,
+                })
+                .is_err(),
+                "accepted advertised address {advertised}"
+            );
+        }
+        // Missing deployment inputs fail closed.
+        for missing in [
+            "DASS_RTC_BIND_IP",
+            "DASS_RTC_ADVERTISED_IP",
+            "DASS_RTC_FIRST_PORT",
+        ] {
+            assert!(
+                TransportConfig::from_lookup(true, |name| {
+                    (name != missing).then(|| match name {
+                        "DASS_RTC_BIND_IP" => "0.0.0.0".to_owned(),
+                        "DASS_RTC_ADVERTISED_IP" => "203.0.114.10".to_owned(),
+                        _ => "45000".to_owned(),
+                    })
+                })
+                .is_err(),
+                "accepted configuration without {missing}"
+            );
+        }
     }
 
     #[test]
-    fn public_mode_requires_a_global_address_and_rejects_lan_allowlists() {
-        let public = public_config().unwrap().unwrap();
-        assert_eq!(public.mode, TransportMode::Public);
-        assert!(public.allowed_peers.is_empty());
-        assert!(!public.auto_lan_peers);
-
-        // A public deployment never advertises a private or unroutable address.
+    fn advertised_address_must_be_safe_and_match_the_bind_family() {
+        // A private LAN advertised address is valid: the same build serves
+        // LAN-only and Internet deployments, and admission is bound to the
+        // authenticated session's observed peer either way.
         assert!(
-            TransportConfig::from_lookup(true, TransportMode::Public, |name| match name {
-                "DASS_RTC_SPIKE" => Some("true".into()),
+            TransportConfig::from_lookup(true, |name| match name {
                 "DASS_RTC_BIND_IP" => Some("0.0.0.0".into()),
                 "DASS_RTC_ADVERTISED_IP" => Some("192.168.1.10".into()),
                 "DASS_RTC_FIRST_PORT" => Some("45000".into()),
                 _ => None,
             })
-            .is_err()
+            .is_ok()
         );
-        // LAN trust mechanisms are local-mode tools only.
+        // Unsafe advertised addresses are refused.
         assert!(
-            TransportConfig::from_lookup(true, TransportMode::Public, |name| match name {
-                "DASS_RTC_SPIKE" => Some("true".into()),
+            TransportConfig::from_lookup(true, |name| match name {
                 "DASS_RTC_BIND_IP" => Some("0.0.0.0".into()),
-                "DASS_RTC_ADVERTISED_IP" => Some("203.0.114.10".into()),
+                "DASS_RTC_ADVERTISED_IP" => Some("169.254.169.254".into()),
                 "DASS_RTC_FIRST_PORT" => Some("45000".into()),
-                "DASS_RTC_AUTO_LAN_PEERS" => Some("true".into()),
-                _ => None,
-            })
-            .is_err()
-        );
-        assert!(
-            TransportConfig::from_lookup(true, TransportMode::Public, |name| match name {
-                "DASS_RTC_SPIKE" => Some("true".into()),
-                "DASS_RTC_BIND_IP" => Some("0.0.0.0".into()),
-                "DASS_RTC_ADVERTISED_IP" => Some("203.0.114.10".into()),
-                "DASS_RTC_FIRST_PORT" => Some("45000".into()),
-                "DASS_RTC_TRUSTED_CLIENT_IPS" => Some("203.0.114.11".into()),
                 _ => None,
             })
             .is_err()
         );
         // The bind and advertised addresses must use the same family.
         assert!(
-            TransportConfig::from_lookup(true, TransportMode::Public, |name| match name {
-                "DASS_RTC_SPIKE" => Some("true".into()),
+            TransportConfig::from_lookup(true, |name| match name {
                 "DASS_RTC_BIND_IP" => Some("0.0.0.0".into()),
                 "DASS_RTC_ADVERTISED_IP" => Some("2606:4700::1111".into()),
                 "DASS_RTC_FIRST_PORT" => Some("45000".into()),
@@ -1720,15 +1549,11 @@ mod tests {
     #[test]
     fn port_pair_is_independent_of_media_capacity_and_must_not_overflow() {
         for (first_port, accepted) in [("65534", true), ("65535", false)] {
-            let result =
-                TransportConfig::from_lookup(true, TransportMode::Local, |name| match name {
-                    "DASS_RTC_SPIKE" => Some("true".into()),
-                    "DASS_RTC_BIND_IP" | "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
-                    "DASS_RTC_FIRST_PORT" => Some(first_port.into()),
-                    "DASS_RTC_AUTO_LAN_PEERS" => Some("true".into()),
-                    "DASS_MAX_MEDIA_SESSIONS" => Some("64".into()),
-                    _ => None,
-                });
+            let result = TransportConfig::from_lookup(true, |name| match name {
+                "DASS_RTC_BIND_IP" | "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
+                "DASS_RTC_FIRST_PORT" => Some(first_port.into()),
+                _ => None,
+            });
             assert_eq!(result.is_ok(), accepted);
         }
     }
@@ -1737,9 +1562,10 @@ mod tests {
     async fn many_media_owners_share_exactly_two_ports_with_independent_admission() {
         let mut config = config_with_auto(true, None, None, true).unwrap().unwrap();
         config.first_port = free_test_port_pair();
+        let capacity = config.limits.max_sessions;
         let mut peers = Vec::new();
         let mut ports = HashSet::new();
-        for _ in 0..4 {
+        for _ in 0..capacity {
             let peer = MediaPeer::bind_for_session(
                 &config,
                 Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
@@ -1766,53 +1592,31 @@ mod tests {
         assert_eq!(replacement.advertised.port(), released);
         assert_eq!(config.admission.available_permits(), 0);
         drop(peers);
-        assert_eq!(config.admission.available_permits(), 3);
+        assert_eq!(config.admission.available_permits(), capacity - 1);
         drop(replacement);
-        assert_eq!(config.admission.available_permits(), 4);
+        assert_eq!(config.admission.available_permits(), capacity);
     }
 
     #[test]
-    fn media_limits_are_bounded_and_configurable() {
-        let limits = TransportConfig::from_lookup(true, TransportMode::Local, |name| match name {
-            "DASS_RTC_SPIKE" => Some("true".into()),
+    fn media_limits_are_compiled_in_constants() {
+        // Environment values named like the old configurable limits are
+        // ignored; the compiled-in budgets always apply.
+        let limits = TransportConfig::from_lookup(true, |name| match name {
             "DASS_RTC_BIND_IP" => Some("127.0.0.1".into()),
             "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
             "DASS_RTC_FIRST_PORT" => Some("45000".into()),
-            "DASS_RTC_ALLOWED_PEERS" => Some("127.0.0.1:50000".into()),
             "DASS_MAX_MEDIA_SESSIONS" => Some("8".into()),
             "DASS_MAX_PACKETS_PER_SECOND" => Some("500".into()),
             "DASS_MAX_INGRESS_BYTES_PER_SECOND" => Some("100000".into()),
             "DASS_MAX_EGRESS_BYTES_PER_SECOND" => Some("200000".into()),
             _ => None,
         })
-        .unwrap()
         .unwrap();
-        assert_eq!(limits.limits.max_sessions, 8);
-        assert_eq!(limits.limits.max_packets_per_second, 500);
-        assert_eq!(limits.limits.max_ingress_bytes_per_second, 100_000);
-        assert_eq!(limits.limits.max_egress_bytes_per_second, 200_000);
-
-        for (name, value) in [
-            ("DASS_MAX_MEDIA_SESSIONS", "0"),
-            ("DASS_MAX_MEDIA_SESSIONS", "65"),
-            ("DASS_MAX_PACKETS_PER_SECOND", "0"),
-            ("DASS_MAX_INGRESS_BYTES_PER_SECOND", "20000001"),
-            ("DASS_MAX_EGRESS_BYTES_PER_SECOND", "secret"),
-        ] {
-            assert!(
-                TransportConfig::from_lookup(true, TransportMode::Local, |key| match key {
-                    "DASS_RTC_SPIKE" => Some("true".into()),
-                    "DASS_RTC_BIND_IP" => Some("127.0.0.1".into()),
-                    "DASS_RTC_ADVERTISED_IP" => Some("127.0.0.1".into()),
-                    "DASS_RTC_FIRST_PORT" => Some("45000".into()),
-                    "DASS_RTC_ALLOWED_PEERS" => Some("127.0.0.1:50000".into()),
-                    other if other == name => Some(value.into()),
-                    _ => None,
-                })
-                .is_err(),
-                "accepted {name}={value}"
-            );
-        }
+        assert_eq!(limits.limits.max_sessions, 16);
+        assert_eq!(limits.limits.max_packets_per_second, 2_000);
+        assert_eq!(limits.limits.max_ingress_bytes_per_second, 2_000_000);
+        assert_eq!(limits.limits.max_egress_bytes_per_second, 4_000_000);
+        assert_eq!(limits.admission.available_permits(), 16);
     }
 
     #[tokio::test]
@@ -1822,24 +1626,35 @@ mod tests {
         let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         config.first_port = probe.local_addr().unwrap().port().min(65532);
         drop(probe);
-        let peer = MediaPeer::bind(&config).await.unwrap();
+        let peer = MediaPeer::bind_for_session(&config, Some("127.0.0.1".parse().unwrap()))
+            .await
+            .unwrap();
         assert!(
             peer.classify_candidate("candidate:1 1 udp 2130706431 127.0.0.1 50000 typ host")
                 .unwrap()
                 .is_ok()
         );
+        // Any non-privileged port on the observed peer's own address is
+        // usable (NAT rewrites the client's port); every other address,
+        // unsafe ranges and non-UDP candidates are refused.
+        assert!(
+            peer.classify_candidate("candidate:1 1 udp 2130706431 127.0.0.1 50001 typ host")
+                .unwrap()
+                .is_ok()
+        );
         for text in [
             "candidate:1 1 udp 2130706431 169.254.169.254 50000 typ host",
-            "candidate:1 1 udp 2130706431 127.0.0.1 50001 typ host",
+            "candidate:1 1 udp 2130706431 192.168.1.9 50000 typ host",
             "candidate:1 1 tcp 2130706431 127.0.0.1 50000 typ host tcptype passive",
         ] {
             assert!(peer.classify_candidate(text).unwrap().is_err());
         }
-        // A local session needs at least one usable candidate: the backend has
-        // no server-observed fallback in the test environment.
+        // A candidate-less offer is accepted: the endpoint is learned
+        // peer-reflexively from credential-valid connectivity checks sent
+        // from the observed signaling peer's address.
         assert!(
             peer.validate_offer("m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n")
-                .is_err()
+                .is_ok()
         );
         assert!(
             peer.validate_offer(
@@ -1867,12 +1682,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn trusted_client_ip_accepts_dynamic_nonprivileged_ports_only_for_configured_hosts() {
+    async fn observed_peer_accepts_dynamic_nonprivileged_ports_only_for_its_own_address() {
         let mut config = config_with(true, None, Some("127.0.0.1")).unwrap().unwrap();
         let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         config.first_port = probe.local_addr().unwrap().port().min(65532);
         drop(probe);
-        let peer = MediaPeer::bind(&config).await.unwrap();
+        let peer = MediaPeer::bind_for_session(&config, Some("127.0.0.1".parse().unwrap()))
+            .await
+            .unwrap();
 
         for port in [1024, 49152, 65535] {
             assert!(
@@ -1881,7 +1698,7 @@ mod tests {
                 ))
                 .unwrap()
                 .is_ok(),
-                "trusted address should accept non-privileged port {port}"
+                "observed peer address should accept non-privileged port {port}"
             );
         }
         for candidate in [
@@ -1949,8 +1766,15 @@ mod tests {
         assert!(peer.session_peers.is_empty());
 
         assert!(MediaPeer::bind_for_session(&config, None).await.is_err());
+        // A globally routable observed peer is admitted on the same
+        // observed-peer binding; an unsafe-range peer never is.
         assert!(
             MediaPeer::bind_for_session(&config, Some("8.8.8.8".parse().unwrap()))
+                .await
+                .is_ok()
+        );
+        assert!(
+            MediaPeer::bind_for_session(&config, Some("169.254.1.2".parse().unwrap()))
                 .await
                 .is_err()
         );
@@ -1960,7 +1784,7 @@ mod tests {
     async fn candidate_less_offers_are_accepted_only_with_peer_reflexive_admission() {
         let empty_offer = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n";
 
-        // LAN auto-admission with a private observed peer accepts a
+        // Observed-peer admission with a private peer accepts a
         // candidate-less offer (mDNS-hidden browser gathering).
         let auto_config = config_with_auto(true, Some("127.0.0.1:50000"), None, true)
             .unwrap()
@@ -1979,23 +1803,6 @@ mod tests {
         assert!(candidates.is_empty());
         assert!(!filtered.contains("192.168.1.9"));
         drop(auto_peer);
-
-        // Static local mode still requires at least one kept candidate.
-        let static_config = config(true, "127.0.0.1:50000").unwrap().unwrap();
-        let static_peer = MediaPeer::bind(&static_config).await.unwrap();
-        assert!(static_peer.validate_offer(empty_offer).is_err());
-        assert!(static_peer.validate_offer(mismatched_only).is_err());
-        drop(static_peer);
-
-        // Public mode already accepted candidate-less offers.
-        let public = public_config().unwrap().unwrap();
-        let public_peer =
-            MediaPeer::bind_for_session(&public, Some("203.0.114.10".parse().unwrap()))
-                .await
-                .unwrap();
-        let (filtered, candidates) = public_peer.validate_offer(empty_offer).unwrap();
-        assert!(candidates.is_empty());
-        assert!(!filtered.contains("a=candidate:"));
     }
 
     #[tokio::test]
@@ -2010,9 +1817,15 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert!(!filtered.contains("192.168.1.5"));
         assert!(filtered.contains("203.0.114.10 50001"));
-        // A peer that is not globally routable never carries media.
+        // A private observed peer carries media on the same binding; an
+        // unsafe-range peer never does.
         assert!(
             MediaPeer::bind_for_session(&config, Some("192.168.1.5".parse().unwrap()))
+                .await
+                .is_ok()
+        );
+        assert!(
+            MediaPeer::bind_for_session(&config, Some("169.254.1.2".parse().unwrap()))
                 .await
                 .is_err()
         );
@@ -2081,7 +1894,9 @@ mod tests {
         let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         config.first_port = probe.local_addr().unwrap().port().min(65532);
         drop(probe);
-        let mut peer = MediaPeer::bind(&config).await.unwrap();
+        let mut peer = MediaPeer::bind_for_session(&config, Some("127.0.0.1".parse().unwrap()))
+            .await
+            .unwrap();
         let peer_address = peer.socket.local_addr().unwrap();
         let mut publisher = Rtc::builder()
             .set_crypto_provider(Arc::new(str0m_aws_lc_rs::default_provider()))

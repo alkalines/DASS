@@ -105,12 +105,11 @@ test("replay reports duplicate access, not an offline backend or invalid credent
     expect(signalingFailureMessage(new SpikeSignalingError("protocol"))).toContain("[protocol]");
 });
 
-test("overload explains independent publisher/viewer capacity and persisted settings", () => {
+test("overload explains independent publisher/viewer capacity", () => {
     const error = new SpikeSignalingError("rejected:overloaded");
     expect(isAuthenticationRejected(error)).toBe(false);
     const message = signalingFailureMessage(error);
-    expect(message).toContain("DASS_MAX_MEDIA_SESSIONS");
-    expect(message).toContain("saved database settings");
+    expect(message).toContain("separate media slot");
     expect(message).toContain("rate-limiting");
     expect(message).toContain("credentials were kept");
 });

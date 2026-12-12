@@ -5,13 +5,12 @@ import { AppSidebar } from "@/components/appSidebar";
 import { SignIn } from "@/components/signIn";
 import { Button } from "@/components/ui/button";
 import { buildContentSecurityPolicy, signalingConnectSrcOrigin } from "@/lib/csp";
-import { normalizeSignalingUrl } from "@/server/runtimeConfig";
+import { signalingUrlFromEnv } from "@/server/runtimeConfig";
 import "../styles.css";
 
 function signalingOriginFromEnv(): string | undefined {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
-  const configured = normalizeSignalingUrl(env?.DASS_SIGNALING_URL) ?? normalizeSignalingUrl(env?.DASS_PUBLIC_SIGNALING_URL);
-  return signalingConnectSrcOrigin(configured);
+  return signalingConnectSrcOrigin(signalingUrlFromEnv(env ?? {}));
 }
 
 export const Route = createRootRoute({

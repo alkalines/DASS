@@ -62,8 +62,8 @@ the people you want to stream with.
 The backend container also runs the web interface (`dass-web`, built from
 `apps/web`) behind the same server port — Rust relays UI requests to it
 internally, so there is no separate web port. Start both with
-`docker compose up -d backend`, then open the server origin (loopback
-`http://127.0.0.1:8080` for local development). It provides the
+`docker compose up -d backend`, then open the server origin
+(`https://<DASS_ADVERTISED_IP>:8080`). It provides the
 administrator panel (`/admin/*`, sign-in stays in the Rust backend) and a
 browser user interface: sign in with a DASS account, watch approved streams,
 and share your screen where the browser supports capture. Browsers without

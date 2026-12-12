@@ -1,4 +1,4 @@
-# LAN accounts and automatic UDP admission
+# LAN accounts and observed-peer UDP admission
 
 Discord Alternative ScreenShare (DASS) supports separate per-person usernames
 and passwords for its experimental Rust transport. The backend stores password
@@ -40,12 +40,12 @@ for upgrade requirements and validation limits. Readiness still returns 503.
    viewer's account/session, and expires with the pending request. Denied
    requests carry a short cooldown; blocked accounts lose any existing viewers
    and cannot request again on that stream.
-7. With `DASS_RTC_AUTO_LAN_PEERS=true`, the backend admits only exact UDP endpoints
-   from valid offers/ICE candidates whose IPv4 equals that connection's observed
-   LAN IP. The port must be non-privileged, the ICE component must be 1, and at
-   most 16 candidates may be submitted per media session. Network admission is
-   never viewer membership: an approved `view_decision` is required before any
-   `subscribe` allocates a route or any media is released.
+7. The backend admits only UDP endpoints from valid offers/ICE candidates
+   whose IP equals that connection's observed signaling-peer IP (private,
+   loopback or global). The port must be non-privileged, the ICE component
+   must be 1, and at most 16 candidates may be submitted per media session.
+   Network admission is never viewer membership: an approved `view_decision`
+   is required before any `subscribe` allocates a route or any media is released.
 8. Those endpoints belong to the single RTC session, not the whole backend.
    Actual packet sources and outgoing destinations must be in that session's
    set. Stop, source end, socket loss, session expiry, publisher withdrawal,
@@ -66,10 +66,11 @@ Its persistent Docker-volume policy takes precedence over the environment seed
 after initialization. The file-edit/recreate instructions below describe the
 original environment-only mode, with no existing panel policy file.
 
-**Edit `.secrets/accounts/users.json` to manage users.** Generate each password
-hash with `create-user` below; never put plaintext passwords in this JSON.
-After editing, regenerate `.secrets/backend.env` and recreate the backend as
-shown below. Both files are private and ignored by Git.
+**Manage users in `/admin`** (or offline with `set-user`/`set-admin`; see
+[SQLite migration and provisioning](sqlite.md)). The `DASS_USERS` JSON format
+below is only a one-time seed for a brand-new database, before its first
+start. After the import, SQLite is authoritative and seed edits do nothing.
+Both seed files, if you use them, are private and ignored by Git.
 
 `DASS_USERS` is UTF-8 JSON with this shape (the hash placeholder is **not valid**):
 
@@ -100,8 +101,10 @@ shown below. Both files are private and ignored by Git.
   invite-login path, nor can an invite use account login. Version-2 invite
   records likewise contain only `invite_id`, `password_hash` and an optional
   `display_name`.
-- Environment account changes require recreating the container. SIGHUP reload
-  remains specific to the invite-file mode; it does not reread a host environment.
+- Environment account seeds apply only to a brand-new database, before first
+  start. Day-to-day account changes use `/admin` or offline provisioning.
+  SIGHUP reload remains specific to the invite-file mode; it does not reread
+  a host environment.
 - Accounts permit three live authenticated connections for discovery, publishing
   and watching. Legacy invites remain exclusive. Do not share accounts between
   clients. Account login is bounded/rate-limited
@@ -157,22 +160,20 @@ bun -e 'const users = []; for (const path of Bun.argv.slice(1)) users.push(...(a
 
 For one account, copy its generated JSON to `users.json` instead of combining
 records (`cp .secrets/accounts/alice.json .secrets/accounts/users.json` on first
-setup only). Then generate the backend's private environment file (also after any
-account edit). These commands replace that file; use this account mode **or**
-legacy invite mode, never both:
-
-```sh
-umask 077
-bun -e 'const users = await Bun.file(".secrets/accounts/users.json").json(); await Bun.write(".secrets/backend.env", "DASS_TLS_CERT_FILE=/run/dass/cert.pem\nDASS_TLS_KEY_FILE=/run/dass/key.pem\nDASS_USERS=" + JSON.stringify(users) + "\n");'
-chmod 600 .secrets/backend.env
-```
+setup only). To seed a **brand-new** database (before its first start), append
+the combined JSON as `DASS_USERS=...` to the root `.env` (mode 0600). Compose
+loads `.env` in **raw** mode for the container, so the Argon2 `$` characters
+reach the backend byte-exact — but because the same file also feeds Compose
+interpolation, an uncommented seed makes every Compose command print
+"variable is not set" warnings for the hash segments. The warnings are
+harmless (nothing interpolates `DASS_USERS`), and the preferred path is to
+skip the seed entirely: first start bootstraps `admin`/`admin`, and you then
+provision accounts with `set-user` or in `/admin`. Use this account mode **or**
+legacy invite mode, never both. Compose >= 2.30 is required.
 
 Protect hash records and environment access too: Docker administrators can inspect
 container environment variables. Do not paste `docker inspect`, expanded Compose
-configuration, account JSON or authentication messages into bug reports. Avoid
-manually placing unescaped Argon2 `$` strings into interpolating `.env` files.
-Compose loads `.secrets/backend.env` in **raw** mode, preserving those characters;
-do not wrap its JSON value in shell quotes. Compose >= 2.30 is required.
+configuration, account JSON or authentication messages into bug reports.
 
 ## One-time direct-LAN server setup
 
@@ -189,37 +190,27 @@ SAN and the client's HTTPS URL:
 
 ```sh
 cp .env.example .env
-# Edit .env: set DASS_BIND_IP and DASS_LAN_SERVER_IPV4 to your actual LAN IP.
+chmod 600 .env
+# Edit .env: set DASS_BIND_IP (publish interface) and DASS_ADVERTISED_IP
+# (the server address clients reach) to your actual LAN or public IP.
 docker compose config --quiet
 docker compose up -d --build backend
 ```
 
-Copy the example only on first setup, not over an existing `.env`. Its TLS LAN
-settings explicitly disable insecure mode and enable media/automatic admission.
-Never publish plaintext discovery on a LAN/public interface. After account
-changes, regenerate `.secrets/backend.env` above and run
-`docker compose up -d --force-recreate backend`; no image rebuild is needed for
-account-only changes. Keep `.env` for network/mode settings and
-`.secrets/backend.env` for TLS paths and `DASS_USERS`.
+Copy the example only on first setup, not over an existing `.env`. TLS and
+media are always on; there is no plaintext or admission-mode setting to flip.
+Account changes after first start go through `/admin` (immediate) or the
+offline `set-user`/`set-admin` commands (backend stopped, then restart); no
+environment file needs regenerating, and `.env` holds only the two IPs above
+plus any documented optional overrides.
 
 ### Recover HTTPS after a configuration change
 
-Compose reads network/mode settings from the shell or root `.env`, **not** from
-`.secrets/backend.env` for interpolation. In particular, putting
-`DASS_INSECURE_LOCAL_DEV=false` only in the private file does not override
-Compose's default `true`. Keep `DASS_INSECURE_LOCAL_DEV=false` in `.env` for HTTPS;
-keep `DASS_LAN_SERVER_IPV4` and the other network/media settings there too.
-
-Ensure `.secrets/backend.env` still contains both TLS paths:
-
-```dotenv
-DASS_TLS_CERT_FILE=/run/dass/cert.pem
-DASS_TLS_KEY_FILE=/run/dass/key.pem
-```
-
-Both files must exist in `.secrets/runtime` and be readable by UID 10001. The
-old `.secrets/lan-test` directory is no longer mounted. Preserve your existing
-certificate/key and account/admin entries; do not regenerate certificates or
+TLS paths are pinned in `compose.yaml` (`/run/dass/cert.pem` and
+`/run/dass/key.pem`); there is no mode setting to get wrong. Ensure both files
+exist in `.secrets/runtime` and are readable by UID 10001. The old
+`.secrets/lan-test` directory is no longer mounted. Preserve your existing
+certificate/key and account entries; do not regenerate certificates or
 overwrite the private environment file as a routine repair. Check certificate
 expiry and that its SAN matches the hostname/IP in the client's HTTPS URL.
 
@@ -231,17 +222,17 @@ docker compose up -d --force-recreate backend
 curl --cacert .secrets/runtime/cert.pem https://YOUR_TLS_SERVER:8080/health/live
 ```
 
-Expect HTTP 204 from liveness. Do not use `curl -k` or enable insecure mode to
-work around certificate failures. Shell-exported settings take precedence over
-`.env`; remove stale overrides if Compose still selects the wrong mode.
+Expect HTTP 204 from liveness. Do not use `curl -k` to work around certificate
+failures. Shell-exported `DASS_BIND_IP`/`DASS_ADVERTISED_IP` take precedence
+over `.env` for Compose interpolation; remove stale shell overrides if Compose
+publishes on the wrong interface or advertises the wrong address.
 
 This is an explicit user startup command, not a service deployed by the agent.
 It retains the non-root, read-only, capability-free, bounded backend container.
 It publishes TLS TCP 8080 and the backend's default shared UDP pair, 50000/50001, on
-the selected LAN address. Those **server** ports/firewall rules still need one-time
-configuration. The **client** ports no longer need manual allowlisting per share.
-The static exact/trusted-IP policies remain the default in other configurations;
-setting the automatic flag enables the new behavior explicitly.
+the selected address. Those **server** ports/firewall rules still need one-time
+configuration. The **client** ports no longer need manual allowlisting per share:
+admission is always bound to the authenticated signaling peer's observed IP.
 
 Rebuild both backend and plugin, select `build/Equicord/dist` in Equibop and fully
 restart. Save account configuration once, then use the call's Share button.

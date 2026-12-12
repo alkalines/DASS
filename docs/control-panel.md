@@ -85,10 +85,16 @@ salt and a 32-byte output. Plaintext and unsupported hash parameters are rejecte
 There are at most 32 unique administrators and 16 KiB of administrator configuration.
 Usernames use 1–64 ASCII letters, digits, underscores or hyphens; no trailing `;`.
 
-**Put this environment entry in `.secrets/backend.env`.** `compose.yaml` loads that
-file using `format: raw` (Compose >= 2.30) so hash `$` characters survive. Do not
-put hashes into interpolated `.env`, paste them into commands or print expanded
-Compose configuration. Docker administrators can inspect environment secrets.
+**This is a one-time seed for a brand-new database only.** Day-to-day
+administrator management happens in `/admin` after first start (the bootstrap
+`admin`/`admin` login, forced password change), or offline with `set-admin`.
+If you seed, put the entry in the root `.env`: `compose.yaml` loads it using
+`format: raw` (Compose >= 2.30) for the container, so hash `$` characters
+survive byte-exact; because the same file also feeds Compose interpolation,
+an uncommented seed makes Compose print harmless "variable is not set"
+warnings for the hash segments. Do not paste hashes into commands or print
+expanded Compose configuration. Docker administrators can inspect environment
+secrets.
 
 All following commands run from the **repository root**. Prepare private
 `.secrets/accounts/admin-password.txt` using a trusted editor/password manager:
@@ -106,25 +112,22 @@ The command writes `admin:<hash>` to a new mode-0600 file, never overwrites an
 existing record, and does not print passwords/hashes. For multiple admins, repeat
 with distinct usernames/output files, then join records with `;`.
 
-If `.secrets/backend.env` already exists, this Bun command preserves its other
-entries and **replaces only** `DASS_ADMIN_USERS`. Include all desired admin record
-files in the argument list. Bun is tooling only; the backend remains Rust.
+To seed a brand-new database, append the joined records to the root `.env`
+as `DASS_ADMIN_USERS=...` **before first start** (or skip the seed and use the
+bootstrap login). Include all desired admin record files in the join. Bun is
+tooling only; the backend remains Rust. Once a database exists, this variable
+is ignored — manage administrators in `/admin` or with `set-admin`.
 
-```sh
-umask 077
-bun -e 'const path = ".secrets/backend.env"; const lines = (await Bun.file(path).text()).split(/\r?\n/).filter(line => line && !line.startsWith("DASS_ADMIN_USERS=")); const records = await Promise.all(Bun.argv.slice(1).map(path => Bun.file(path).text())); await Bun.write(path, [...lines, "DASS_ADMIN_USERS=" + records.map(record => record.trim()).join(";")].join("\n") + "\n");' \
-  .secrets/accounts/admin-auth.txt
-chmod 600 .secrets/backend.env
-```
-
-For a new setup, first follow [LAN account/TLS setup](lan-accounts.md). An empty
-bootstrap account configuration `DASS_USERS={"version":2,"users":[]}` is permitted
-so accounts can be created in the panel. Version-1 documents with room grants,
-expiration, revocation or login IP allowlists fail closed; see the migration
-section in [lan-accounts.md](lan-accounts.md). Never enable LAN/public plaintext: Basic
-Auth is **encoding, not encryption**. Use trusted HTTPS certificates outside
-explicit loopback-only development. The existing backend TLS configuration is
-used; no proxy or forwarded IP trust is introduced.
+For a new setup, first follow [LAN account/TLS setup](lan-accounts.md). A new
+account-mode database needs no seed at all: it bootstraps `admin`/`admin`
+(forced password change), and accounts are then created in the panel.
+Version-1 documents with room grants, expiration, revocation or login IP
+allowlists fail closed; see the migration section in
+[lan-accounts.md](lan-accounts.md). Basic Auth is **encoding, not encryption**;
+the panel is served over the backend's mandatory TLS (loopback publication via
+`DASS_BIND_IP=127.0.0.1` remains available for private local installs). The
+existing backend TLS configuration is used; no proxy or forwarded IP trust is
+introduced.
 
 After formatting/checking/building as below, explicitly start/recreate the backend:
 

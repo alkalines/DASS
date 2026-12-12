@@ -8,119 +8,21 @@ use crate::{
     },
     config::Config,
     rtc::TransportConfig,
-    transport::TransportMode,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::HashMap,
     fs::{File, OpenOptions},
     io::Read,
-    net::{IpAddr, SocketAddr},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-const SETTINGS: &[(&str, &str, usize)] = &[
-    ("DASS_MAX_CONCURRENT_REQUESTS", "128", 1024),
-    ("DASS_MAX_CONTROL_MESSAGE_BYTES", "16384", 16384),
-    ("DASS_MAX_SESSIONS", "128", 4096),
-    ("DASS_MAX_UNAUTHENTICATED_SESSIONS", "0", 0),
-    ("DASS_MAX_LOGIN_HANDSHAKES", "16", 256),
-    ("DASS_MAX_TCP_CONNECTIONS", "128", 4096),
-    ("DASS_MAX_PASSWORD_VERIFICATIONS", "2", 16),
-    ("DASS_ADMIN_DATA_FILE", "/var/lib/dass/policy.json", 0),
-    ("DASS_RTC_AUTO_LAN_PEERS", "false", 0),
-    ("DASS_RTC_ALLOWED_PEERS", "", 0),
-    ("DASS_RTC_TRUSTED_CLIENT_IPS", "", 0),
-    ("DASS_MAX_MEDIA_SESSIONS", "4", 64),
-    ("DASS_MAX_PACKETS_PER_SECOND", "2000", 20_000),
-    ("DASS_MAX_INGRESS_BYTES_PER_SECOND", "2000000", 20_000_000),
-    ("DASS_MAX_EGRESS_BYTES_PER_SECOND", "4000000", 40_000_000),
-];
-
 pub(crate) const ADMINISTRATOR_COMMIT_ERROR: &str = "could not commit administrator change";
 
 fn sql<T>(result: rusqlite::Result<T>) -> Result<T, &'static str> {
     result.map_err(|_| "SQLite operation failed; check database integrity and volume permissions")
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(transparent)]
-pub struct Settings(pub BTreeMap<String, String>);
-
-impl Settings {
-    pub fn validate(&self, mode: TransportMode) -> Result<(), &'static str> {
-        if self.0.len() != SETTINGS.len() {
-            return Err("settings must contain exactly the supported configuration keys");
-        }
-        for (key, _, maximum) in SETTINGS {
-            let value = self.0.get(*key).ok_or("missing configuration setting")?;
-            if value.len() > 4096 || value.chars().any(char::is_control) {
-                return Err("configuration value too large or contains control characters");
-            }
-            if *maximum > 0 {
-                let number: usize = value.parse().map_err(|_| "invalid numeric setting")?;
-                if number == 0 || number > *maximum {
-                    return Err("numeric setting outside supported bounds");
-                }
-                if *key == "DASS_MAX_CONTROL_MESSAGE_BYTES" && number < 1024 {
-                    return Err("authenticated control messages require at least 1024 bytes");
-                }
-            }
-        }
-        if self.0["DASS_MAX_UNAUTHENTICATED_SESSIONS"] != "0" {
-            return Err("anonymous access is disabled; unauthenticated sessions must remain 0");
-        }
-        if self.0["DASS_ADMIN_DATA_FILE"].is_empty() {
-            return Err("legacy import path must not be empty");
-        }
-        if !matches!(self.0["DASS_RTC_AUTO_LAN_PEERS"].as_str(), "true" | "false") {
-            return Err("automatic LAN admission must be true or false");
-        }
-        let peers = &self.0["DASS_RTC_ALLOWED_PEERS"];
-        let clients = &self.0["DASS_RTC_TRUSTED_CLIENT_IPS"];
-        let mut seen = HashSet::new();
-        if !peers.is_empty() {
-            for entry in peers.split(',') {
-                let address: SocketAddr = entry.parse().map_err(|_| "invalid allowed peer")?;
-                if !mode.permits_media_address(address.ip())
-                    || address.port() < 1024
-                    || !seen.insert(address)
-                    || seen.len() > 16
-                {
-                    return Err("unsafe, duplicate or excessive allowed peers");
-                }
-            }
-        }
-        let mut seen = HashSet::new();
-        if !clients.is_empty() {
-            for entry in clients.split(',') {
-                let address: IpAddr = entry.parse().map_err(|_| "invalid trusted client IP")?;
-                if !mode.permits_media_address(address) || !seen.insert(address) || seen.len() > 16
-                {
-                    return Err("unsafe, duplicate or excessive trusted client IPs");
-                }
-            }
-        }
-        if peers.len() > 1024 || clients.len() > 655 {
-            return Err("media address list too large");
-        }
-        if mode == TransportMode::Public
-            && (!peers.is_empty()
-                || !clients.is_empty()
-                || self.0["DASS_RTC_AUTO_LAN_PEERS"] == "true")
-        {
-            return Err("public mode does not permit LAN admission settings");
-        }
-        Ok(())
-    }
-
-    /// Anonymous access and migration provenance are not mutable controls.
-    pub fn read_only_keys() -> [&'static str; 2] {
-        ["DASS_MAX_UNAUTHENTICATED_SESSIONS", "DASS_ADMIN_DATA_FILE"]
-    }
 }
 
 #[derive(Clone)]
@@ -137,7 +39,7 @@ impl Database {
         let connection = database.connect()?;
         let version: u32 =
             sql(connection.pragma_query_value(None, "user_version", |row| row.get(0)))?;
-        if version != 3 {
+        if version != 4 {
             return Err("unsupported SQLite schema version");
         }
         Ok(database)
@@ -177,43 +79,10 @@ impl Database {
         let version: u32 =
             sql(transaction.pragma_query_value(None, "user_version", |row| row.get(0)))?;
         if version == 0 {
-            let mut settings = Settings(
-                SETTINGS
-                    .iter()
-                    .map(|(key, default, _)| {
-                        (
-                            (*key).into(),
-                            lookup(key).unwrap_or_else(|| (*default).into()),
-                        )
-                    })
-                    .collect(),
-            );
-            // The old value bounded login handshakes, not anonymous authority.
-            if lookup("DASS_MAX_LOGIN_HANDSHAKES").is_none()
-                && let Some(old) = lookup("DASS_MAX_UNAUTHENTICATED_SESSIONS")
-                && old != "0"
-            {
-                settings.0.insert("DASS_MAX_LOGIN_HANDSHAKES".into(), old);
-            }
-            settings
-                .0
-                .insert("DASS_MAX_UNAUTHENTICATED_SESSIONS".into(), "0".into());
-            // Historical control limits were clamped to the signaling ceiling.
-            if let Ok(value) = settings.0["DASS_MAX_CONTROL_MESSAGE_BYTES"].parse::<usize>()
-                && value <= 65_536
-            {
-                settings.0.insert(
-                    "DASS_MAX_CONTROL_MESSAGE_BYTES".into(),
-                    value
-                        .min(dass_protocol::signaling::MAX_MESSAGE_BYTES)
-                        .to_string(),
-                );
-            }
-            let mode = TransportMode::parse(
-                &lookup("DASS_TRANSPORT_MODE").unwrap_or_else(|| "local".into()),
-            )?;
-            settings.validate(mode)?;
-            let legacy_path = PathBuf::from(&settings.0["DASS_ADMIN_DATA_FILE"]);
+            let legacy_path = lookup("DASS_ADMIN_DATA_FILE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/var/lib/dass/policy.json"));
+
             let seed = lookup("DASS_USERS");
             let invite_path = lookup("DASS_INVITE_FILE");
             if seed.is_some() && invite_path.is_some() {
@@ -254,10 +123,6 @@ impl Database {
                 return Err("admin panel requires account mode");
             }
             sql(transaction.execute_batch(include_str!("migrations/001_initial.sql")))?;
-            for (key, value) in &settings.0 {
-                sql(transaction
-                    .execute("INSERT INTO settings VALUES (?1, ?2)", params![key, value]))?;
-            }
             sql(transaction.execute(
                 "INSERT INTO metadata VALUES ('auth_mode', ?1)",
                 [if invites.is_some() {
@@ -282,7 +147,7 @@ impl Database {
                 ))?;
             }
             sql(transaction.pragma_update(None, "user_version", 1))?;
-        } else if !matches!(version, 1..=3) {
+        } else if !(1..=4).contains(&version) {
             return Err("unsupported SQLite schema version");
         }
         if version <= 1 {
@@ -305,6 +170,13 @@ impl Database {
         if version <= 2 {
             migrate_unified_users(&transaction)?;
         }
+        if version <= 3 {
+            // Resource limits are compiled in; the settings table that held
+            // operator-configurable copies is dropped without touching
+            // accounts or metadata.
+            sql(transaction.execute_batch(include_str!("migrations/004_drop_settings.sql")))?;
+            sql(transaction.pragma_update(None, "user_version", 4))?;
+        }
         sql(transaction.commit())?;
         // Validate persisted data too; never revive environment seeds on failure.
         database.document()?.store()?;
@@ -313,66 +185,22 @@ impl Database {
         Ok(database)
     }
 
-    pub fn settings(&self) -> Result<Settings, &'static str> {
-        let connection = self.connect()?;
-        let mut statement = sql(connection.prepare("SELECT name, value FROM settings"))?;
-        let rows = sql(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))))?;
-        Ok(Settings(sql(rows.collect())?))
-    }
-
-    pub fn config(&self, settings: &Settings) -> Result<Config, &'static str> {
-        let lookup = |name: &str| match name {
-            // These inputs are only used to select/validate authentication mode.
-            // The actual credential store always comes from SQLite.
-            "DASS_USERS" => Some(r#"{"version":2,"users":[]}"#.into()),
-            "DASS_INVITE_FILE" => None,
-            _ => settings
-                .0
-                .get(name)
-                .cloned()
-                .or_else(|| std::env::var(name).ok()),
-        };
-        let config = Config::from_lookup(lookup)?;
-        settings.validate(config.transport_mode)?;
-        TransportConfig::from_lookup(config.tls.is_some(), config.transport_mode, lookup)?;
-        Ok(config)
-    }
-
-    pub fn save_settings(&self, next: &Settings) -> Result<(), &'static str> {
-        let mode = TransportMode::parse(
-            &std::env::var("DASS_TRANSPORT_MODE").unwrap_or_else(|_| "local".into()),
-        )?;
-        next.validate(mode)?;
-        // Deployment/TLS inputs are immutable for the running process. Validate
-        // media coherence as well as all stored settings before committing.
-        let tls_enabled = std::env::var_os("DASS_TLS_CERT_FILE").is_some()
-            && std::env::var_os("DASS_TLS_KEY_FILE").is_some();
-        TransportConfig::from_lookup(tls_enabled, mode, |name| {
-            next.0
-                .get(name)
-                .cloned()
-                .or_else(|| std::env::var(name).ok())
-        })?;
-        let mut connection = self.connect()?;
-        let transaction =
-            sql(connection.transaction_with_behavior(TransactionBehavior::Immediate))?;
-        for key in Settings::read_only_keys() {
-            let old: String = sql(transaction.query_row(
-                "SELECT value FROM settings WHERE name=?1",
-                [key],
-                |row| row.get(0),
-            ))?;
-            if next.0[key] != old {
-                return Err("read-only configuration setting cannot be changed");
+    pub fn config(&self) -> Result<Config, &'static str> {
+        // Deployment inputs (TLS paths, listen address, account-source
+        // selection) come from the environment; resource limits are
+        // compiled-in constants in `Config`. The credential store always
+        // comes from SQLite, so the account source is faked here only to
+        // select/validate the authentication mode.
+        fn lookup(name: &str) -> Option<String> {
+            match name {
+                "DASS_USERS" => Some(r#"{"version":2,"users":[]}"#.into()),
+                "DASS_INVITE_FILE" => None,
+                _ => std::env::var(name).ok(),
             }
         }
-        for (key, value) in &next.0 {
-            sql(transaction.execute(
-                "UPDATE settings SET value=?2 WHERE name=?1",
-                params![key, value],
-            ))?;
-        }
-        sql(transaction.commit())
+        let config = Config::from_lookup(lookup)?;
+        TransportConfig::from_lookup(config.tls.is_some(), lookup)?;
+        Ok(config)
     }
 
     pub fn document(&self) -> Result<AdminDocument, &'static str> {

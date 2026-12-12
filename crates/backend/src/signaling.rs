@@ -7,7 +7,6 @@
 use crate::auth::{InviteStore, random_identifier};
 use crate::listener::PeerAddress;
 use crate::rtc::{MediaCounters, MediaPeer, MediaSetupFailure, TransportConfig};
-use crate::transport::is_private_or_loopback;
 use crate::web_session::{WebGrant, WebSessions};
 use axum::{
     Router,
@@ -1602,16 +1601,6 @@ async fn upgrade(
     // Only the accepted TCP socket's peer address is authoritative here. Do
     // not consult forwarding headers or any address claimed by the client.
     let observed_ip = connect_info.map(|Extension(ConnectInfo(PeerAddress(address)))| address.ip());
-    let observed_peer_ip = observed_ip.map(crate::transport::normalize);
-    if state
-        .transport
-        .as_ref()
-        .is_some_and(TransportConfig::auto_lan_peers_enabled)
-        && !observed_peer_ip.is_some_and(is_private_or_loopback)
-    {
-        tracing::warn!(code = "auto_lan_peer_policy", "signaling upgrade rejected");
-        return StatusCode::FORBIDDEN.into_response();
-    }
     let Ok(connection) = state.connections.clone().try_acquire_owned() else {
         tracing::warn!(code = "connection_limit", "signaling upgrade rejected");
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -3522,7 +3511,6 @@ mod network_tests {
                 max_control_message_bytes: MAX_MESSAGE_BYTES,
             },
             resources: Default::default(),
-            transport_mode: crate::transport::TransportMode::Local,
             request_timeout: Duration::from_secs(5),
             tls: Some(TlsFiles {
                 certificate: "unused".into(),

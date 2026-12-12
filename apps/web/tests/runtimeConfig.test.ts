@@ -4,6 +4,7 @@ import {
   parseBackendUrl,
   publicRuntimeConfig,
   readRuntimeConfig,
+  signalingUrlFromEnv,
 } from "../src/server/runtimeConfig";
 
 describe("runtime configuration", () => {
@@ -18,16 +19,36 @@ describe("runtime configuration", () => {
 
   test("normalizes signaling URLs and refuses plain http off-loopback", () => {
     expect(normalizeSignalingUrl("https://dass.example")).toBe("wss://dass.example/v1/ws");
+    expect(normalizeSignalingUrl("https://example.com:8080")).toBe("wss://example.com:8080/v1/ws");
     expect(normalizeSignalingUrl("wss://dass.example:8080/v1/ws")).toBe("wss://dass.example:8080/v1/ws");
     expect(normalizeSignalingUrl("http://127.0.0.1:8080")).toBe("ws://127.0.0.1:8080/v1/ws");
     expect(normalizeSignalingUrl("http://dass.example")).toBeUndefined();
+    expect(normalizeSignalingUrl("http://example.com:8080")).toBeUndefined();
     expect(normalizeSignalingUrl("wss://dass.example/other")).toBeUndefined();
+  });
+
+  test("signaling URL is derived from the normal web URL, with ws fallbacks", () => {
+    expect(signalingUrlFromEnv({ DASS_WEB_URL: "https://example.com:8080" })).toBe(
+      "wss://example.com:8080/v1/ws",
+    );
+    expect(signalingUrlFromEnv({ DASS_WEB_URL: "http://127.0.0.1:8080" })).toBe("ws://127.0.0.1:8080/v1/ws");
+    // DASS_WEB_URL wins over the legacy full-URL variables.
+    expect(
+      signalingUrlFromEnv({
+        DASS_WEB_URL: "https://example.com:8080",
+        DASS_SIGNALING_URL: "wss://other.example/v1/ws",
+      }),
+    ).toBe("wss://example.com:8080/v1/ws");
+    expect(signalingUrlFromEnv({ DASS_SIGNALING_URL: "wss://dass.example/v1/ws" })).toBe(
+      "wss://dass.example/v1/ws",
+    );
+    expect(signalingUrlFromEnv({})).toBeUndefined();
   });
 
   test("public config never exposes the internal backend address", () => {
     const config = readRuntimeConfig({
       DASS_BACKEND_URL: "http://backend:8080",
-      DASS_SIGNALING_URL: "wss://dass.example/v1/ws",
+      DASS_WEB_URL: "https://dass.example",
     });
     expect(config.backendConfigured).toBe(true);
     const exposed = publicRuntimeConfig(config);

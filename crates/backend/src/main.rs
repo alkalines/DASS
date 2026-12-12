@@ -65,22 +65,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database = Database::open(PathBuf::from(database_path), |name| {
         std::env::var(name).ok()
     })?;
-    let settings = database.settings()?;
-    let config = database.config(&settings)?;
+    let config = database.config()?;
     let tls = config.tls.as_ref().map(tls_acceptor).transpose()?;
-    let transport = TransportConfig::from_lookup(tls.is_some(), config.transport_mode, |name| {
-        settings
-            .0
-            .get(name)
-            .cloned()
-            .or_else(|| std::env::var(name).ok())
-    })?;
-    if let Some(transport) = &transport {
-        transport
-            .initialize()
-            .await
-            .map_err(|_| "could not bind the configured UDP port pair")?;
-    }
+    let transport = TransportConfig::from_lookup(tls.is_some(), |name| std::env::var(name).ok())?;
+    transport
+        .initialize()
+        .await
+        .map_err(|_| "could not bind the configured UDP port pair")?;
     let admin_credentials = database.credentials()?;
     let resources = config.resources;
     let (sender, receiver) = watch::channel(Arc::new(database.store()?));
@@ -91,17 +82,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(error) => return Err(error.into()),
             }
         }
-        // Unset: the shipped deployment serves the UI on this same port,
-        // so loopback page origins work out of the box. Compose does not
-        // set this variable (its default would shadow .secrets/backend.env);
-        // operators set exact origins in backend.env for LAN/HTTPS access.
-        _ => vec![
-            "http://127.0.0.1:8080".to_string(),
-            "http://localhost:8080".to_string(),
-        ],
+        // Unset: derive the page origin from the advertised server address
+        // (the UI is served on this same port), plus loopback page origins
+        // for local access. Operators may still set exact origins via
+        // DASS_WEB_ORIGINS when the UI is reached under a different name.
+        _ => {
+            let mut origins = vec![
+                "http://127.0.0.1:8080".to_string(),
+                "http://localhost:8080".to_string(),
+            ];
+            let advertised = std::env::var("DASS_ADVERTISED_IP")
+                .or_else(|_| std::env::var("DASS_RTC_ADVERTISED_IP"))
+                .ok()
+                .and_then(|value| value.trim().parse::<std::net::IpAddr>().ok());
+            if let Some(ip) = advertised {
+                origins.insert(
+                    0,
+                    format!("https://{}", std::net::SocketAddr::new(ip, 8080)),
+                );
+            }
+            origins
+        }
     };
     let state = SignalingState::new(receiver)
-        .with_transport(transport)
+        .with_transport(Some(transport))
         .with_limits(resources)
         .with_web_origins(web_origins);
     let panel = if admin_credentials.is_empty() {
@@ -121,7 +125,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         tls = config.tls.is_some(),
         signaling = true,
-        transport_mode = config.transport_mode.as_str(),
         "backend listening"
     );
     tracing::warn!("production media and E2EE unavailable; readiness remains false");

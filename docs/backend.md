@@ -104,7 +104,7 @@ a new image ID or separate formatting-check output. Prior
 receive-only image evidence does not validate this increment's runtime image;
 see [forwarding-spike.md](forwarding-spike.md).
 
-Tests cover development opt-in, configuration bounds, capability truthfulness,
+Tests cover TLS requirements, configuration bounds, capability truthfulness,
 liveness versus readiness, absent session APIs, HTTP method rejection, oversized
 bodies, handler saturation and request timeout. They do not validate capture,
 authentication, WebRTC, SFU forwarding or E2EE.
@@ -125,10 +125,12 @@ docker compose up -d backend
 docker compose logs backend
 ```
 
-With no `.env` or `.secrets/backend.env`, TCP 8080 and UDP 50000/50001 are
-published only on `127.0.0.1`; the UDP media listener is disabled. Inside the container the service
-binds to `0.0.0.0:8080`; other containers on the Compose network may reach it, so
-keep that network isolated. The runtime is non-root, read-only, has no Linux
+Compose requires the single root `.env` (see `.env.example`): without it,
+`docker compose up` fails closed before starting anything. TCP 8080 and UDP
+50000/50001 are published on `DASS_BIND_IP`, and the media transport always
+runs (TLS is mandatory). Inside the container the service binds to
+`0.0.0.0:8080`; other containers on the Compose network may reach it, so keep
+that network isolated. The runtime is non-root, read-only, has no Linux
 capabilities, and is capped at 1 CPU, 256 MiB memory and 64 processes/threads.
 
 Inspect endpoints in a temporary container on the backend's network namespace
@@ -230,44 +232,44 @@ docker compose logs backend
 `--remove-orphans` removes the old `web` container when upgrading from the
 two-service layout. The SQLite volume is retained.
 
-With `DASS_INSECURE_LOCAL_DEV=true`, open the normal server port —
-`http://127.0.0.1:8080` or `http://localhost:8080` on the Docker host
+Open the normal server port on the Docker host — `https://<DASS_ADVERTISED_IP>:8080`
 (the same port as the Rust API; there is no separate web port anymore).
 `docker compose logs backend` shows both processes: Rust tracing lines
 and `[dass-web]` per-request lines (method, pathname, status, duration
-only — never query strings, headers or bodies). The web binary defaults to
-`http://127.0.0.1:8080` upstream. In TLS mode it defaults to
-`https://127.0.0.1:8080`. When the certificate covers a LAN IP or DNS name
-instead of `127.0.0.1`, set that name in `.env` or `.secrets/backend.env`
-(values in `.secrets/backend.env` take precedence):
+only — never query strings, headers or bodies). The entrypoint derives the
+web tier's backend address (`https://127.0.0.1:8080`), its TLS trust anchor
+(the server certificate) and server name (`DASS_ADVERTISED_IP`), and the
+web URL (`https://<DASS_ADVERTISED_IP>:8080`) automatically; dass-web transforms
+that normal web URL into the `wss://.../v1/ws` signaling URL for browsers.
+Override any of them in `.env` only when the certificate or naming differs:
 
 ```dotenv
 DASS_BACKEND_TLS_SERVER_NAME=192.168.1.10
 DASS_BACKEND_TLS_CA_FILE=/run/dass/backend-ca.pem
-DASS_SIGNALING_URL=wss://192.168.1.10:8080/v1/ws
+DASS_WEB_URL=https://192.168.1.10:8080
 ```
 
 Use your own certificate's SAN and the signaling address reachable by the
 browser. For a private CA, place its public PEM (or the self-signed server
 certificate) under `.secrets/runtime/`, which is already mounted at
-`/run/dass`. Omit the CA file setting if the issuer is already trusted. A
-certificate verification failure returns `502`; a configured CA file that
-cannot be read returns `503`.
+`/run/dass`. A certificate verification failure returns `502`; a configured
+CA file that cannot be read returns `503`.
 
-Browser signaling connects **directly to Rust** (`DASS_SIGNALING_URL`), never
-through `dass-web`. The Rust WS upgrade accepts the exact
-`https://discord.com` origin (plugin) plus the exact origins configured in
-`DASS_WEB_ORIGINS` in `.secrets/backend.env` (when unset, Rust defaults to
-both loopback origins on the server port). Set it to the exact page origin
-as shown in the browser address bar — scheme, host/IP and port, no path
-or trailing slash (for example `https://192.168.1.10:8080`) — and verify
-with `docker compose exec backend printenv DASS_WEB_ORIGINS`. A rejected
-upgrade logs `signaling upgrade rejected` with `code="origin"` (and the
-rejected origin value) in `docker compose logs backend`. For LAN access
-outside insecure local development, serve the server port itself through
-your HTTPS reverse proxy (it terminates at Rust, which relays the UI
-internally) and set `DASS_WEB_ORIGINS` to the exact HTTPS origin. The
-browser still connects directly to Rust over WSS.
+Browser signaling connects **directly to Rust** over WSS, never through
+`dass-web`. The Rust WS upgrade accepts the exact `https://discord.com`
+origin (plugin) plus page origins. When `DASS_WEB_ORIGINS` is unset, Rust
+derives it from the advertised server address
+(`https://<DASS_ADVERTISED_IP>:8080`) and also allows both loopback origins
+on the server port. Set `DASS_WEB_ORIGINS` in `.env` only when the UI is
+reached under a different name: comma-separated exact origins as shown in
+the browser address bar — scheme, host/IP and port, no path or trailing
+slash (for example `https://192.168.1.10:8080`) — and verify with
+`docker compose exec backend printenv DASS_WEB_ORIGINS`. A rejected upgrade
+logs `signaling upgrade rejected` with `code="origin"` (and the rejected
+origin value) in `docker compose logs backend`. Behind an HTTPS reverse
+proxy, serve the server port itself through the proxy (it terminates at
+Rust, which relays the UI internally) and set `DASS_WEB_ORIGINS` to the
+exact HTTPS origin. The browser still connects directly to Rust over WSS.
 
 Build the binary without Docker (client tooling may run on the host), from
 the repository root:
@@ -276,7 +278,7 @@ the repository root:
 cd apps/web
 bun install --frozen-lockfile
 bun scripts/compile.mjs         # produces apps/web/dist/dass-web
-DASS_BACKEND_URL=http://127.0.0.1:8080 DASS_SIGNALING_URL=ws://127.0.0.1:8080/v1/ws ./dist/dass-web
+DASS_BACKEND_URL=http://127.0.0.1:8080 DASS_WEB_URL=http://127.0.0.1:8080 ./dist/dass-web
 ```
 
 Or run the uncompiled Nitro output with `bun run start` in `apps/web` (same
@@ -302,21 +304,13 @@ Browsers commonly hide their local addresses behind mDNS (`.local`)
 candidate names that JavaScript must not resolve. DASS strips such
 unusable candidate lines from the offer instead of failing:
 
-- **LAN auto-admission** (`DASS_RTC_AUTO_LAN_PEERS=true`, local mode): a
-  candidate-less offer is accepted. The backend learns the client's
-  media endpoint peer-reflexively from a connectivity check that
-  carries the session's ICE credentials and originates from the IP
-  observed on the authenticated signaling connection (private or
-  loopback, non-privileged port). No enterprise local-IP policy and no
-  STUN server are needed.
-- **Public mode**: unchanged — candidate-less offers were already
-  accepted and endpoints are learned the same way from the observed
-  globally routable peer.
-- **Static allowlist mode** (auto-admission off): unchanged and strict.
-  Only exactly configured or trusted endpoints are admitted, and the
-  client must signal at least one usable literal candidate. An
-  mDNS-only browser fails closed there with the existing preparation
-  error rather than being admitted implicitly.
+- **Observed-peer admission** (the only production mode): a candidate-less
+  offer is accepted. The backend learns the client's media endpoint
+  peer-reflexively from a connectivity check that carries the session's ICE
+  credentials and originates from the IP observed on the authenticated
+  signaling connection (private, loopback or global, non-privileged port).
+  No enterprise local-IP policy and no STUN server are needed. Signalled
+  candidates for any other address are dropped, never dialled.
 
 The browser ICE agent still owns its real host sockets internally (mDNS
 masking hides addresses only from JavaScript and signaling), so it can
@@ -335,60 +329,53 @@ changes and backend restarts invalidate remembered sign-ins.
 
 ## Configuration
 
-**SQLite migration:** accounts, administrators and the resource/LAN settings
-below now live in SQLite. Environment values seed them only once; subsequent
-edits belong in `/admin/settings` and require restart. See
-[SQLite migration and provisioning](sqlite.md) before upgrading. TLS/network
-bootstrap inputs remain environment-based. Legacy account-generation instructions
-describe import seeds, not live storage.
+**SQLite migration:** accounts and administrators live in SQLite. Environment
+values seed accounts (and legacy policy) only once, on a brand-new database;
+after that, accounts are managed in `/admin` (or with the offline `set-user` /
+`set-admin` provisioning commands). Resource limits are compiled-in constants;
+there is no settings table and no `/admin/settings` page. See
+[SQLite migration and provisioning](sqlite.md) before upgrading.
 
-`compose.yaml` is the only Compose file. `.env.example` documents the opt-in LAN
-settings: copy it to `.env` and edit the two IPs for your host. Never select a
-non-loopback `DASS_BIND_IP` while `DASS_INSECURE_LOCAL_DEV=true`. TLS/authentication
-variables belong in `.secrets/backend.env`, loaded without interpolation (raw
-format). Only `.secrets/runtime` is mounted read-only into the backend as
-`/run/dass`; keep password source files out of it. See
-[LAN account setup](lan-accounts.md) for user generation, permissions and startup.
-Without those private files, the default is local setup/discovery without media;
-new account-mode databases also provide the mandatory administrator setup page.
+`compose.yaml` is the only Compose file and there is exactly one operator
+environment file: repo-root `.env` (mode `0600`), loaded raw. It needs only
+`DASS_BIND_IP` (host interface the ports publish on) and `DASS_ADVERTISED_IP`
+(the server address clients reach); see `.env.example`. TLS certificate paths,
+the listen address, the UDP port pair and the web relay address are pinned in
+`compose.yaml`. Only `.secrets/runtime` is mounted read-only into the backend
+as `/run/dass` (holding `cert.pem`/`key.pem`); keep password source files out
+of it. See [LAN account setup](lan-accounts.md) for user generation,
+permissions and startup. New account-mode databases provide a mandatory
+administrator setup page (initial `admin`/`admin`, forced password change).
 
 | Variable | Default | Behavior |
 | --- | --- | --- |
-| `DASS_INSECURE_LOCAL_DEV` | unset | Exactly `true` permits isolated loopback/container plaintext; otherwise TLS files are required; no accounts means no client access |
-| `DASS_TLS_CERT_FILE`, `DASS_TLS_KEY_FILE` | unset | Configure both for TLS 1.3; never combine with insecure mode |
-| `DASS_DATABASE_FILE` | `/var/lib/dass/dass.sqlite3` | Persistent SQLite database and journal directory must be writable |
+| `DASS_BIND_IP` | `0.0.0.0` | Host interface Compose publishes TCP 8080 and UDP 50000/50001 on. A LAN IP restricts the deployment to that LAN. Interpolation-only (never read by the binaries) |
+| `DASS_ADVERTISED_IP` | required | The server address clients reach: advertised in media candidates and used to derive the default web URL and web origin. Compose forwards it as `DASS_RTC_ADVERTISED_IP` |
+| `DASS_TLS_CERT_FILE`, `DASS_TLS_KEY_FILE` | `/run/dass/cert.pem`, `/run/dass/key.pem` (pinned in Compose) | Both required; TLS 1.3 with these files. There is no plaintext mode |
+| `DASS_DATABASE_FILE` | `/var/lib/dass/dass.sqlite3` | Persistent SQLite database; the volume must be writable |
 | `DASS_INVITE_FILE` | unset | One-time legacy invitation import; never combine with account policy |
-| `DASS_USERS` | unset | One-time bounded account seed; existing legacy policy takes precedence |
-| `DASS_LISTEN_ADDR` | `127.0.0.1:8080` | Literal IP/port; Compose sets `0.0.0.0:8080` for container networking |
-| `DASS_MAX_CONCURRENT_REQUESTS` | 128 | 1–1024; immediately reject excess active HTTP handlers with 503 |
-| `DASS_MAX_CONTROL_MESSAGE_BYTES` | 16384 | 1024–16384; caps HTTP bodies/WS messages |
-| `DASS_TRANSPORT_MODE` | `local` | `local` is the LAN test environment; `public` is the Internet target and refuses plaintext and LAN allowlists |
-| `DASS_MAX_SESSIONS` | 128 | 1–4096 authenticated signaling sessions |
-| `DASS_MAX_UNAUTHENTICATED_SESSIONS` | 0 | Read-only; anonymous access prohibited |
-| `DASS_MAX_LOGIN_HANDSHAKES` | 16 | 1–256 bounded short-lived login handshakes |
-| `DASS_MAX_TCP_CONNECTIONS` | 128 | 1–4096 accepted TCP connections, including handshakes |
-| `DASS_MAX_PASSWORD_VERIFICATIONS` | 2 | 1–16 concurrent password hashes |
-| `DASS_RTC_SPIKE` | unset | Enables the media transport; requires TLS signaling |
-| `DASS_RTC_BIND_IP`, `DASS_RTC_ADVERTISED_IP` | unset | Bind and advertised media addresses; same family, and the advertised address must be globally routable in the public mode |
-| `DASS_RTC_FIRST_PORT` | unset | First UDP media port; the transport binds two consecutive ports |
-| `DASS_RTC_AUTO_LAN_PEERS`, `DASS_RTC_ALLOWED_PEERS`, `DASS_RTC_TRUSTED_CLIENT_IPS` | unset | Local-mode test tools only; the public mode refuses them |
-| `DASS_MAX_MEDIA_SESSIONS` | 4 | 1–64 concurrent publisher uploads plus viewer subscriptions; independent of the fixed two-port UDP pair |
-| `DASS_MAX_PACKETS_PER_SECOND` | 2000 | 1–20000 UDP datagrams per media session |
-| `DASS_MAX_INGRESS_BYTES_PER_SECOND` | 2000000 | Media bytes per session per second |
-| `DASS_MAX_EGRESS_BYTES_PER_SECOND` | 4000000 | Forwarded bytes per session per second |
-| `DASS_WEB_ORIGINS` | unset (= loopback `8080` origins in Rust) | Set in `.secrets/backend.env` (not compose `environment:`, whose default would shadow `env_file`): comma-separated exact browser origins allowed on the `/v1/ws` upgrade besides `https://discord.com`; invalid values fail startup |
-| `DASS_BACKEND_URL` | unset | `dass-web` only: internal Rust backend base URL for the admin proxy/discovery; missing = admin fails closed |
-| `DASS_SIGNALING_URL` | unset | `dass-web` only: public signaling URL handed to browsers (e.g. `wss://host/v1/ws`); read at request time, never baked into the bundle |
-| `DASS_WEB_UPSTREAM_ADDR` | unset (`127.0.0.1:3000` in compose) | Rust only: container-internal `dass-web` address for the UI relay fallback; unset keeps the discovery-only 404 fallback. The web listener is never published on the host |
+| `DASS_USERS` | unset | One-time bounded account seed for a brand-new database only; existing SQLite/legacy policy always wins. Not part of the normal deployment `.env` (see `set-user`) |
+| `DASS_ADMIN_USERS` | unset | One-time administrator seed for a brand-new database only; otherwise the bootstrap `admin`/`admin` login (forced change) applies |
+| `DASS_LISTEN_ADDR` | `127.0.0.1:8080` in the binary; `0.0.0.0:8080` pinned in Compose | Literal IP/port for the container listener |
+| `DASS_RTC_BIND_IP`, `DASS_RTC_ADVERTISED_IP`, `DASS_RTC_FIRST_PORT` | pinned in Compose (`0.0.0.0`, from `DASS_ADVERTISED_IP`, `50000`) | Internal media wiring; operators set only `DASS_ADVERTISED_IP` |
+| `DASS_WEB_ORIGINS` | derived: `https://<DASS_ADVERTISED_IP>:8080` plus loopback 8080 origins | Optional override in `.env`: comma-separated exact browser origins allowed on the `/v1/ws` upgrade besides `https://discord.com`; invalid values fail startup |
+| `DASS_BACKEND_URL` | derived: `https://127.0.0.1:8080` | `dass-web` only: internal Rust backend base URL for the admin proxy/discovery; missing = admin fails closed |
+| `DASS_WEB_URL` | derived: `https://<DASS_ADVERTISED_IP>:8080` | `dass-web` only: the normal web URL browsers reach the UI at; dass-web transforms it (`https://host:port` -> `wss://host:port/v1/ws`, loopback `http` -> `ws`) into the signaling URL handed to browsers. Read at request time, never baked into the bundle. A full `DASS_SIGNALING_URL` ws(s) value is still accepted as a fallback for standalone runs |
+| `DASS_BACKEND_TLS_CA_FILE`, `DASS_BACKEND_TLS_SERVER_NAME` | derived: server certificate, `DASS_ADVERTISED_IP` | `dass-web` only: TLS trust anchor / server name for the loopback backend connection |
+| `DASS_WEB_UPSTREAM_ADDR` | `127.0.0.1:3000` (pinned in Compose) | Rust only: container-internal `dass-web` address for the UI relay fallback; unset keeps the discovery-only 404 fallback. The web listener is never published on the host |
+
+Resource limits are compiled in, not configured: 128 concurrent requests,
+16 KiB control messages, 128 authenticated sessions, 16 login handshakes,
+128 TCP connections, 2 concurrent password verifications, and per media
+session 16 sessions total / 2,000 packets/s / 2 MB/s ingress / 4 MB/s egress.
 
 The handler limit is **not** a bound on open TCP sockets, a rate limiter or a
 future RTC peer limit. The listener has its own connection admission bound,
-TLS/initial-I/O deadlines and maximum connection lifetime. The public
-Internet transport mode, its admission model, the deployment requirements and
-the resource budget are documented in
-[public transport](public-transport.md). See
+TLS/initial-I/O deadlines and maximum connection lifetime. The production
+transport admission model, the deployment requirements and the compiled-in
+resource budget are documented in [public transport](public-transport.md). See
 [control-plane.md](control-plane.md) for independent WebSocket, verification and
-room limits and their recorded test status. Local opt-in is not a TLS substitute.
+room limits and their recorded test status.
 
 ## Next backend increment
 

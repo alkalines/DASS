@@ -40,20 +40,19 @@ production-readiness or unlimited-capacity claim.
   the account. Policy/account revocation still uses `revoked` and invalidates
   account access. This distinction prevents a friend's stream ending from
   stopping your independent share.
-- The backend binds **exactly two shared UDP sockets** when media is enabled:
-  `DASS_RTC_FIRST_PORT` and **`DASS_RTC_FIRST_PORT + 1`**, default 50000/50001.
-  The first must be 1024–65534. Both must bind successfully at startup; there is
+- The backend binds **exactly two shared UDP sockets**: 50000 and 50001
+  (pinned in `compose.yaml`). Both must bind successfully at startup; there is
   no larger range, ephemeral-port fallback or partially available pair. Sessions
   are balanced across these sockets, not assigned separate listening ports.
   Increasing client or media-session counts never opens more UDP ports.
-- `DASS_MAX_MEDIA_SESSIONS` defaults to four, in any role mix. Set it to at least
-  **P + V**, where P is active
-  publisher uploads and V is active viewer subscriptions, not unique accounts.
-  For example, one publisher and nine viewers need ten; four people each sharing
-  and watching one stream need eight; four people each sharing and watching all
-  three others need 4 + 12 = 16. Each watched stream is a separate viewer
-  subscription. Idle directory sockets do not use a media slot but do consume
-  signaling/TCP budgets (`DASS_MAX_SESSIONS`).
+- The compiled-in media budget is sixteen sessions in any role mix:
+  **P + V**, where P is active publisher uploads and V is active viewer
+  subscriptions, not unique accounts. For example, one publisher and nine
+  viewers need ten; four people each sharing and watching one stream need
+  eight; four people each sharing and watching all three others need
+  4 + 12 = 16. Each watched stream is a separate viewer subscription. Idle
+  directory sockets do not use a media slot but do consume the compiled-in
+  signaling/TCP budgets (128 sessions / 128 connections).
 - The UDP dispatcher uses the session's server-generated ICE username fragment
   and AWS-LC-backed STUN integrity verification before installing an endpoint
   route. The existing observed-WSS-peer/LAN policy must also admit the source.
@@ -69,11 +68,11 @@ production-readiness or unlimited-capacity claim.
   or IPC. Session cleanup removes its ICE/endpoint routes and queue, not the
   listening pair. The transport owns both sockets and reader-task cancellation.
   ICE credentials terminate at the backend as before; they are not E2EE keys.
-- The current supported configuration range is **1–64 total media sessions**.
-  The protocol bounds each room to 64 media members and directories to 64 streams.
+- The compiled-in total is **16 media sessions**. The protocol bounds each
+  room to 64 media members and directories to 64 streams.
   These are deliberate safety ceilings, not measured hardware capacity. Raising
-  them further needs protocol/control-plane and load testing, not just a larger
-  setting. Global TCP/signaling admission, login/password-verification throttles,
+  them further needs a code change plus protocol/control-plane and load testing.
+  Global TCP/signaling admission, login/password-verification throttles,
   pending-approval limits, per-session byte/packet limits and the 600-second
   connection lifetime also remain in force. Admission may reject a burst before
   CPU or RAM is exhausted; stagger joins and retry explicitly.
@@ -92,8 +91,8 @@ production-readiness or unlimited-capacity claim.
 Older builds can report `rejected:invalid_state` when subscribing exceeds the
 media-session budget, not just when the publisher route is missing. Two active
 publishers plus one viewer require **three** media slots; two publishers each
-watching the other require **four**. Check the saved `DASS_MAX_MEDIA_SESSIONS`
-value in `/admin/settings`; an existing SQLite value overrides the environment.
+watching the other require **four**. The budget is the compiled-in 16 sessions;
+there is no setting to raise it.
 
 Updated builds report capacity exhaustion as `rejected:overloaded`. Server logs
 distinguish fixed setup stages `media_capacity`, `media_route_unavailable` and
@@ -118,12 +117,10 @@ admission or connectivity.
    The Compose build checks formatting, denies Clippy warnings, runs locked
    workspace tests, and builds the release image. Do not deploy a failed build.
 
-2. In `/admin/settings`, set `DASS_MAX_MEDIA_SESSIONS` to the desired P + V budget
-   (`4` suffices for two people sharing and watching each other). **Existing SQLite
-   settings win over environment variables and new defaults**, so changing only
-   `.env` will not upgrade an existing database. Save the setting, then recreate
-   the backend using your existing deployment configuration. Do not remove the
-   database volume or change working TLS/account settings.
+2. No capacity setting exists to change: the budget is the compiled-in 16
+   media sessions (`4` suffices for two people sharing and watching each
+   other). Do not remove the database volume or change working TLS/account
+   settings when upgrading.
 
    For the repository's Compose deployment, from the repository root:
 
@@ -131,17 +128,10 @@ admission or connectivity.
    docker compose up -d --force-recreate backend
    ```
 
-3. Publish/allow **only the configured UDP pair**, default **50000/50001**, for
-   every media-session budget. `DASS_RTC_FIRST_PORT` is the only backend port
-   setting; the second is derived as FIRST + 1. There is no `DASS_RTC_LAST_PORT`.
-   For example, FIRST=51000 uses 51000/51001 even for 64 sessions.
-   `compose.yaml` publishes the default pair. **Compose cannot evaluate port
-   arithmetic:** if you change FIRST in `.env`, also change its two UDP mappings
-   to that exact pair, retaining the configured bind address. For a custom
-   container, firewall, NAT or Wings allocation, map the same two ports.
-   Recreate the container after mapping changes. Keep the existing TLS TCP port.
-   Do not expose insecure development HTTP.
-   Account LAN admission does not edit host firewall rules.
+3. Publish/allow **only the UDP pair 50000/50001** (pinned in `compose.yaml`)
+   for every media-session budget. For a custom container, firewall, NAT or
+   Wings allocation, map the same two ports. Keep the existing TLS TCP port.
+   Observed-peer admission does not edit host firewall rules.
 
 4. Rebuild the plugin for **both** clients, from the repository root:
 

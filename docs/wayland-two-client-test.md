@@ -124,17 +124,16 @@ the address/certificate choice is confirmed; installing the client alone cannot
 make the current loopback backend accessible to the other machine.
 
 The single `compose.yaml` now replaces the old signaling/media overrides. Set
-the LAN bind/advertised IPs, TLS and explicit media opt-in as described in
-[direct-lan-test.md](direct-lan-test.md). Runtime hardening is retained. Static
-invite-based tests require `DASS_RTC_ALLOWED_PEERS` containing fresh exact
-endpoints from both client panels, with no guessed/wildcard destinations.
-The old endpoints recorded above must not be used after peers stop or expire.
-No firewall, tunnel or networking changes were applied by the agent.
+the LAN bind/advertised IPs in the root `.env` as described in
+[direct-lan-test.md](direct-lan-test.md); TLS and media are always on.
+Admission is bound to each authenticated session's observed signaling peer,
+so no per-client endpoint list exists to maintain. No firewall, tunnel or
+networking changes were applied by the agent.
 
 Before any activation:
 
 - Supply `.secrets/runtime/cert.pem`, `.secrets/runtime/key.pem` and
-  `.secrets/runtime/invites.json`, plus `.secrets/backend.env`, as
+  `.secrets/runtime/invites.json`, plus the root `.env`, as
   described in [control-plane.md](control-plane.md), readable by the non-root
   backend without making the private key/credentials world-readable.
 - The public Cloudflare edge certificate is distinct from the backend PEM
@@ -143,11 +142,10 @@ Before any activation:
   matching origin server name; do not enable `noTLSVerify`.
 - Confirm the two UDP ports are free and explicitly scope firewall access to
   the test clients. Docker publication is not a client source-IP firewall;
-  backend exact peer validation remains required. Router port forwarding is not
+  backend observed-peer validation remains required. Router port forwarding is not
   needed for a reachable same-LAN path.
 - Build/start and smoke-test verified HTTPS/WSS before preparing fresh peers.
-  Then update the exact endpoint allowlist and recreate the test backend within
-  the 180-second preparation window. Do not start authenticated sessions before
+  Do not start authenticated sessions before
   that recreation, which would disconnect them.
 
 The endpoint-approval/recreation sequence is experimental and not yet proven

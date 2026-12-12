@@ -6,11 +6,15 @@
 //! * `Local` is a test environment for private LAN peers and explicit
 //!   allowlists. It is not a product mode and it is never a LAN trust
 //!   mechanism for a public deployment.
-//! * `Public` is the Internet target. Every signalled candidate, connectivity
-//!   check and media datagram is bound to the authenticated signaling session
-//!   and to the peer address observed on that session's TCP connection. The
-//!   backend never dials a client-supplied destination, never relays a
-//!   participant's address to another participant and never opens a relay.
+//! * `Public` is the only production mode. Every signalled candidate,
+//!   connectivity check and media datagram is bound to the authenticated
+//!   signaling session and to the peer address observed on that session's
+//!   TCP connection. The backend never dials a client-supplied destination,
+//!   never relays a participant's address to another participant and never
+//!   opens a relay. The observed peer may be a private LAN address or a
+//!   global address: admission depends on the binding to the authenticated
+//!   session, never on trust in the network the peer happens to be on, so
+//!   the same build serves LAN-only and Internet deployments.
 //!
 //! Observed addresses are used for destination safety and bounded abuse
 //! control only. They are never proof of identity, room access or stream
@@ -192,11 +196,20 @@ pub fn is_private_or_loopback(ip: IpAddr) -> bool {
     }
 }
 
-/// A globally routable unicast address: the only peer a public deployment
-/// admits and the only media address a public deployment advertises.
+/// A globally routable unicast address.
 pub fn is_global_unicast(ip: IpAddr) -> bool {
     let ip = normalize(ip);
     !is_unsafe_media_address(ip) && !is_private(ip)
+}
+
+/// An address media may use at all: anything except the unsafe ranges
+/// (link-local, metadata, multicast, documentation and similar), plus
+/// loopback, which is admissible only as the observed peer of a session
+/// that connected from this host. Private and global addresses are both
+/// safe here; the observed-peer binding in [`MediaAdmission`] decides
+/// whose address it may be.
+pub fn is_safe_media_address(ip: IpAddr) -> bool {
+    !is_unsafe_media_address(ip) || normalize(ip).is_loopback()
 }
 
 /// One media session's admission policy, derived from the authenticated
@@ -247,9 +260,12 @@ impl MediaAdmission {
                     || !self.allowed_peers.is_empty()
                     || !self.trusted_client_ips.is_empty()
             }
-            // A public deployment admits only globally routable peers. A
-            // private, loopback or otherwise unroutable peer fails closed.
-            TransportMode::Public => self.observed_peer.is_some_and(is_global_unicast),
+            // Production admission: the authenticated session's observed
+            // peer, provided its address is safe to use at all. Unsafe
+            // ranges (link-local, metadata, multicast, documentation)
+            // fail closed; private LAN and global peers are both admitted
+            // because the binding, not the network, establishes trust.
+            TransportMode::Public => self.observed_peer.is_some_and(is_safe_media_address),
         }
     }
 
@@ -272,7 +288,7 @@ impl MediaAdmission {
             return Err(Refusal::PrivilegedPort);
         }
         let ip = normalize(endpoint.ip());
-        if !self.mode.permits_media_address(ip) {
+        if !is_safe_media_address(ip) {
             return Err(Refusal::UnsafeAddress);
         }
         match self.mode {
@@ -317,7 +333,7 @@ impl MediaAdmission {
         let ip = normalize(endpoint.ip());
         match self.mode {
             TransportMode::Public => {
-                if is_unsafe_media_address(ip) {
+                if !is_safe_media_address(ip) {
                     return Err(Refusal::UnsafeAddress);
                 }
                 if self.observed_peer != Some(ip) {
@@ -408,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn loopback_media_is_permitted_only_in_local_mode() {
+    fn loopback_media_requires_the_loopback_peer_to_be_the_observed_one() {
         for address in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
             let ip: IpAddr = address.parse().unwrap();
             assert!(TransportMode::Local.permits_media_address(ip));
@@ -420,10 +436,15 @@ mod tests {
             let mut peers = HashSet::new();
             peers.insert(endpoint);
             assert!(local.source_verdict(endpoint, &peers).is_ok());
-            let public = public(Some(address));
-            assert!(!public.admits_media());
-            assert!(public.candidate_verdict(endpoint).is_err());
-            assert!(public.source_verdict(endpoint, &peers).is_err());
+            // Production mode admits loopback only because it is this
+            // session's own observed signaling peer.
+            let public_policy = public(Some(address));
+            assert!(public_policy.admits_media());
+            assert!(public_policy.candidate_verdict(endpoint).is_ok());
+            assert!(public_policy.source_verdict(endpoint, &peers).is_ok());
+            // Another loopback-family peer is still not this session.
+            let other = public(Some("203.0.114.10"));
+            assert!(other.candidate_verdict(endpoint).is_err());
         }
     }
 
@@ -522,8 +543,15 @@ mod tests {
     }
 
     #[test]
-    fn public_admission_requires_a_globally_routable_observed_peer() {
-        for observed in ["127.0.0.1", "10.0.0.4", "192.168.1.4", "::1"] {
+    fn public_admission_requires_a_safe_observed_peer() {
+        // Private LAN and global peers are both admitted when they are the
+        // authenticated session's observed signaling peer.
+        for observed in ["10.0.0.4", "192.168.1.4", "203.0.114.4", "fd00::1"] {
+            let policy = public(Some(observed));
+            assert!(policy.admits_media(), "refused {observed}");
+        }
+        // Unsafe ranges fail closed in every mode.
+        for observed in ["169.254.169.254", "192.0.2.1", "224.0.0.1"] {
             let policy = public(Some(observed));
             assert!(!policy.admits_media(), "admitted {observed}");
         }

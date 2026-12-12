@@ -50,18 +50,13 @@ fn seed(username: &str, password: &str) -> String {
 }
 
 #[test]
-fn imports_normalized_users_admins_settings_once_and_preserves_hashes() {
+fn imports_normalized_users_and_admins_once_and_preserves_hashes() {
     let directory = Directory::new();
     let users = seed("alice", "a long account password");
     let admin = create_user("operator".into(), "a long admin password", None).unwrap();
     let pair = format!("operator:{}", admin.password_hash);
     let database = directory
-        .open(&[
-            ("DASS_USERS", &users),
-            ("DASS_ADMIN_USERS", &pair),
-            ("DASS_MAX_SESSIONS", "64"),
-            ("DASS_MAX_UNAUTHENTICATED_SESSIONS", "4"),
-        ])
+        .open(&[("DASS_USERS", &users), ("DASS_ADMIN_USERS", &pair)])
         .unwrap();
     assert!(
         database
@@ -81,15 +76,6 @@ fn imports_normalized_users_admins_settings_once_and_preserves_hashes() {
             .verify_account("operator", "a long admin password")
             .is_ok()
     );
-    assert_eq!(database.settings().unwrap().0["DASS_MAX_SESSIONS"], "64");
-    assert_eq!(
-        database.settings().unwrap().0["DASS_MAX_LOGIN_HANDSHAKES"],
-        "4"
-    );
-    assert_eq!(
-        database.settings().unwrap().0["DASS_MAX_UNAUTHENTICATED_SESSIONS"],
-        "0"
-    );
     let original: UsersFile = serde_json::from_str(&users).unwrap();
     assert_eq!(
         database.document().unwrap().users[0].password_hash,
@@ -100,10 +86,8 @@ fn imports_normalized_users_admins_settings_once_and_preserves_hashes() {
         .open(&[
             ("DASS_USERS", "not-json"),
             ("DASS_ADMIN_USERS", "not-a-hash"),
-            ("DASS_MAX_SESSIONS", "0"),
         ])
         .unwrap();
-    assert_eq!(reopened.settings().unwrap().0["DASS_MAX_SESSIONS"], "64");
     reopened.save_document(&AdminDocument::empty()).unwrap();
     assert!(
         directory
@@ -206,41 +190,6 @@ fn imports_legacy_invites_without_converting_them_to_accounts() {
             .verify(&credential)
             .is_ok()
     );
-}
-
-#[test]
-fn all_persisted_limits_and_network_lists_are_validated_even_with_media_disabled() {
-    let directory = Directory::new();
-    let settings = directory.open(&[]).unwrap().settings().unwrap();
-    for (key, value) in [
-        ("DASS_MAX_UNAUTHENTICATED_SESSIONS", "1"),
-        ("DASS_MAX_LOGIN_HANDSHAKES", "0"),
-        ("DASS_MAX_SESSIONS", "4097"),
-        ("DASS_MAX_CONTROL_MESSAGE_BYTES", "512"),
-        ("DASS_MAX_PACKETS_PER_SECOND", "20001"),
-        ("DASS_MAX_INGRESS_BYTES_PER_SECOND", "0"),
-        ("DASS_MAX_EGRESS_BYTES_PER_SECOND", "40000001"),
-        ("DASS_MAX_MEDIA_SESSIONS", "65"),
-        ("DASS_MAX_PASSWORD_VERIFICATIONS", "17"),
-        ("DASS_RTC_AUTO_LAN_PEERS", "yes"),
-        ("DASS_RTC_ALLOWED_PEERS", "169.254.169.254:1234"),
-        ("DASS_RTC_TRUSTED_CLIENT_IPS", "127.0.0.1,127.0.0.1"),
-    ] {
-        let mut invalid = settings.clone();
-        invalid.0.insert(key.into(), value.into());
-        assert!(
-            invalid.validate(TransportMode::Local).is_err(),
-            "accepted {key}"
-        );
-    }
-    let mut unknown = settings.clone();
-    unknown.0.insert("unknown".into(), "1".into());
-    assert!(unknown.validate(TransportMode::Local).is_err());
-    let mut public = settings;
-    public
-        .0
-        .insert("DASS_RTC_AUTO_LAN_PEERS".into(), "true".into());
-    assert!(public.validate(TransportMode::Public).is_err());
 }
 
 #[test]
@@ -438,7 +387,7 @@ fn default_administrator_requires_setup_before_client_access() {
 }
 
 #[test]
-fn schema_three_migrates_existing_admins_without_resetting_their_passwords() {
+fn schema_four_drops_the_settings_table_without_resetting_passwords() {
     let directory = Directory::new();
     let user = create_user("existing".into(), "a long existing password", None).unwrap();
     let connection = Connection::open(directory.0.join("dass.sqlite3")).unwrap();
@@ -448,11 +397,14 @@ fn schema_three_migrates_existing_admins_without_resetting_their_passwords() {
     connection
         .execute("INSERT INTO metadata VALUES ('auth_mode', 'accounts')", [])
         .unwrap();
-    for (key, value, _) in SETTINGS {
-        connection
-            .execute("INSERT INTO settings VALUES (?1, ?2)", params![key, value])
-            .unwrap();
-    }
+    // A pre-v4 database carries operator-configurable limit rows; the
+    // migration to schema 4 drops that table and nothing else.
+    connection
+        .execute(
+            "INSERT INTO settings VALUES ('DASS_MAX_SESSIONS', '64')",
+            [],
+        )
+        .unwrap();
     connection
         .execute(
             "INSERT INTO administrators VALUES (?1, ?2)",
@@ -478,7 +430,17 @@ fn schema_three_migrates_existing_admins_without_resetting_their_passwords() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
+    let settings_tables: i64 = database
+        .connect()
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='settings'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(settings_tables, 0);
 }
 
 #[test]

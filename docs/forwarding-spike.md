@@ -17,7 +17,10 @@ remain false.
 
 ## Narrow routing contract
 
-The spike remains disabled unless `DASS_RTC_SPIKE=true`, with TLS, invites and the
+The media transport is now always enabled with TLS (the former
+`DASS_RTC_SPIKE` opt-in described below has been removed; see
+[public transport](public-transport.md)). Historically, the spike remained
+disabled unless `DASS_RTC_SPIKE=true`, with TLS, invites and the
 explicit IPv4/UDP configuration in [rtc-spike.md](rtc-spike.md). It now reserves
 at most **one publisher and one subscriber globally**. The publisher session ID
 returned by room join is the `publisher_id` supplied to subscribe. There is no

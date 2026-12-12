@@ -173,10 +173,9 @@ claim protection against bearer theft or arbitrary cross-connection credential r
 
 | Variable | Behavior |
 | --- | --- |
-| `DASS_TLS_CERT_FILE`, `DASS_TLS_KEY_FILE` | Both required outside explicit local development; bounded PEM input; TLS 1.3 only |
-| `DASS_INVITE_FILE` | Required with TLS; enables `/v1/ws`; no public issuance/admin endpoint |
-| `DASS_MAX_CONTROL_MESSAGE_BYTES` | With invites, minimum 1,024 bytes, maximum 16,384 (larger configured values are clamped); shared HTTP/WS receive bound |
-| `DASS_INSECURE_LOCAL_DEV` | Exactly `true` allows plaintext on loopback or an isolated unspecified container bind; never combine with TLS |
+| `DASS_TLS_CERT_FILE`, `DASS_TLS_KEY_FILE` | Both required (pinned by Compose); bounded PEM input; TLS 1.3 only; there is no plaintext mode |
+| `DASS_INVITE_FILE` | Legacy invite-mode import for a brand-new database; enables `/v1/ws`; no public issuance/admin endpoint |
+| Control/HTTP message bound | Compiled-in constant 16,384 bytes, shared HTTP/WS receive bound |
 
 Without an invite file, local Compose still exposes **discovery only**. TLS key,
 certificate and invite file must be readable by container UID/GID `10001:10001`;
@@ -185,26 +184,19 @@ Supply a certificate trusted by the actual client for the hostname it connects
 to. No command here installs a root CA or bypasses browser certificate, CSP,
 mixed-content or local-network checks.
 
-Use the single `compose.yaml`. For loopback-only invite signaling, set these
-values in the repository-root `.env` (do not copy the LAN example for this mode):
+Use the single `compose.yaml`. For loopback-only invite signaling, the root
+`.env` needs only the publish bind and advertised address, both loopback:
 
 ```dotenv
 DASS_BIND_IP=127.0.0.1
-DASS_INSECURE_LOCAL_DEV=false
-DASS_RTC_SPIKE=false
-DASS_RTC_AUTO_LAN_PEERS=false
+DASS_ADVERTISED_IP=127.0.0.1
 ```
 
 Place the three backend-readable files in `.secrets/runtime` as `cert.pem`,
 `key.pem` and `invites.json`; that directory is mounted read-only at `/run/dass`.
-Create a private mode-0600 `.secrets/backend.env` with the following unquoted
-lines (no `DASS_USERS` in invite mode):
-
-```dotenv
-DASS_TLS_CERT_FILE=/run/dass/cert.pem
-DASS_TLS_KEY_FILE=/run/dass/key.pem
-DASS_INVITE_FILE=/run/dass/invites.json
-```
+TLS paths are pinned in `compose.yaml`. For the legacy invite import on a
+brand-new database, additionally set `DASS_INVITE_FILE=/run/dass/invites.json`
+in the container environment (no `DASS_USERS` in invite mode).
 
 Compose >= 2.30 is required for the raw environment-file format. After validation
 and preparing backend-readable files:
@@ -228,14 +220,11 @@ No GUI login/capture flow is wired to this server yet.
   is pushed to the owning publisher, whose `view_decision` (`approve`, `deny`,
   `block`) is enforced single-use by the backend. Only an approval's opaque
   `approval_id` permits `subscribe`; `remove_viewer` withdraws an account's
-  access. Required E2EE fails closed. By default authorized
-  publish/subscribe, SDP and ICE operations return `transport_unavailable`.
-  The subsequent explicit receive-only [RTC spike](rtc-spike.md) can reserve a
-  publisher transport and process SDP/ICE, with passing Docker automated tests;
-  the subsequent [minimal forwarding increment](forwarding-spike.md) also adds a
-  room-scoped subscribe role, covered by passing Docker automated tests; its
-  locked builds were subsequently confirmed by the user, while real-client
-  interoperability remains unverified.
+  access. Required E2EE fails closed. The media transport is always enabled
+  (TLS signaling required): authorized publish/subscribe, SDP and ICE
+  operations reserve media owners on the two shared UDP ports, covered by
+  Docker automated tests; real-client interoperability remains unverified by
+  automated tests alone.
 - Limits: 128 TCP connections including upgrades, 16 pending TLS handshakes,
   128 WebSockets, 16 unauthenticated WebSockets, 256 invite records,
   16 members per room, and one joined session per connection. View-request

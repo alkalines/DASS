@@ -89,13 +89,6 @@ export interface AdminLogs {
   capacity: number;
 }
 
-export interface AdminSettings {
-  restart_required: boolean;
-  saved: Record<string, string>;
-  active: Record<string, string>;
-  read_only: string[];
-}
-
 export interface AdminAdministrator {
   username: string;
   must_change_password: boolean;
@@ -185,14 +178,6 @@ export function getLogs(fetchImpl?: FetchLike): Promise<AdminLogs> {
 
 export function getVersion(fetchImpl?: FetchLike): Promise<{ version: string }> {
   return adminApi<{ version: string }>("version", { fetchImpl });
-}
-
-export function getSettings(fetchImpl?: FetchLike): Promise<AdminSettings> {
-  return adminApi<AdminSettings>("settings", { fetchImpl });
-}
-
-export function saveSettings(settings: Record<string, string>, fetchImpl?: FetchLike): Promise<void> {
-  return adminApi<void>("settings", { method: "PUT", body: settings, fetchImpl });
 }
 
 export function getAdministrators(fetchImpl?: FetchLike): Promise<AdministratorsResponse> {

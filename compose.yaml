@@ -4,73 +4,38 @@ services:
     build:
       context: .
       target: runtime
-    # Compose >= 2.30: raw preserves Argon2 '$' in DASS_USERS/DASS_ADMIN_USERS.
-    # Legacy administrator import: DASS_ADMIN_USERS=USER1:ARGON2HASH;USER2:ARGON2HASH
-    # New account-mode databases default to admin/admin, with mandatory password
-    # change before other panel access. Keep setup private until changed.
-    # Put this in the raw private env file below, NOT interpolated .env.
-    # Optional so the default loopback discovery scaffold needs no secrets.
+    # The one operator environment file: repo-root .env (chmod 600). Raw
+    # format passes values byte-exact (never interpolated). It only needs
+    # DASS_BIND_IP and DASS_ADVERTISED_IP; see .env.example.
     env_file:
-      - path: ./.secrets/backend.env
-        required: false
+      - path: ./.env
+        required: true
         format: raw
     environment:
-      DASS_INSECURE_LOCAL_DEV: "${DASS_INSECURE_LOCAL_DEV:-true}"
+      # Internal container wiring, pinned here — not operator settings.
+      # Resource limits, media admission and TLS are compiled into the
+      # binaries; there is nothing limit-shaped left to configure.
       DASS_LISTEN_ADDR: "0.0.0.0:8080"
-      # Compose reads .env for interpolation. The entrypoint prefers values
-      # from backend.env and uses these fallbacks when only .env sets them.
-      DASS_WEB_DEFAULT_BACKEND_URL: "${DASS_BACKEND_URL:-}"
-      DASS_WEB_DEFAULT_TLS_CA_FILE: "${DASS_BACKEND_TLS_CA_FILE:-}"
-      DASS_WEB_DEFAULT_TLS_SERVER_NAME: "${DASS_BACKEND_TLS_SERVER_NAME:-}"
-      DASS_WEB_DEFAULT_SIGNALING_URL: "${DASS_SIGNALING_URL:-}"
-      # Bootstrap inputs only: after the first successful migration, edit these
-      # in /admin/settings. Existing SQLite values always win over the env.
-      DASS_DATABASE_FILE: "/var/lib/dass/dass.sqlite3"
-      DASS_MAX_CONCURRENT_REQUESTS: "${DASS_MAX_CONCURRENT_REQUESTS:-128}"
-      DASS_MAX_CONTROL_MESSAGE_BYTES: "${DASS_MAX_CONTROL_MESSAGE_BYTES:-16384}"
-      DASS_MAX_SESSIONS: "${DASS_MAX_SESSIONS:-128}"
-      DASS_MAX_UNAUTHENTICATED_SESSIONS: "${DASS_MAX_UNAUTHENTICATED_SESSIONS:-0}"
-      DASS_MAX_TCP_CONNECTIONS: "${DASS_MAX_TCP_CONNECTIONS:-128}"
-      DASS_MAX_PASSWORD_VERIFICATIONS: "${DASS_MAX_PASSWORD_VERIFICATIONS:-2}"
-      DASS_ADMIN_DATA_FILE: "/var/lib/dass/policy.json"
-      # Transport mode: "local" is the LAN test environment, "public" is the
-      # Internet target. "public" requires TLS and a globally routable
-      # advertised media address.
-      DASS_TRANSPORT_MODE: "${DASS_TRANSPORT_MODE:-local}"
-      DASS_RTC_SPIKE: "${DASS_RTC_SPIKE:-false}"
+      DASS_TLS_CERT_FILE: "/run/dass/cert.pem"
+      DASS_TLS_KEY_FILE: "/run/dass/key.pem"
       DASS_RTC_BIND_IP: "0.0.0.0"
-      DASS_RTC_ADVERTISED_IP: "${DASS_LAN_SERVER_IPV4:-127.0.0.1}"
-      DASS_RTC_FIRST_PORT: "${DASS_RTC_FIRST_PORT:-50000}"
-      DASS_RTC_AUTO_LAN_PEERS: "${DASS_RTC_AUTO_LAN_PEERS:-false}"
-      DASS_RTC_ALLOWED_PEERS: "${DASS_RTC_ALLOWED_PEERS:-}"
-      DASS_RTC_TRUSTED_CLIENT_IPS: "${DASS_RTC_TRUSTED_CLIENT_IPS:-}"
-      DASS_MAX_MEDIA_SESSIONS: "${DASS_MAX_MEDIA_SESSIONS:-4}"
-      DASS_MAX_PACKETS_PER_SECOND: "${DASS_MAX_PACKETS_PER_SECOND:-2000}"
-      DASS_MAX_INGRESS_BYTES_PER_SECOND: "${DASS_MAX_INGRESS_BYTES_PER_SECOND:-2000000}"
-      DASS_MAX_EGRESS_BYTES_PER_SECOND: "${DASS_MAX_EGRESS_BYTES_PER_SECOND:-4000000}"
+      DASS_RTC_ADVERTISED_IP: "${DASS_ADVERTISED_IP:?set DASS_ADVERTISED_IP in .env to the server address clients reach}"
+      DASS_RTC_FIRST_PORT: "50000"
       # The web UI is served by Rust on this same server port: unmatched
       # page/asset requests relay internally to dass-web on container
       # loopback, so no separate web port is published.
       DASS_WEB_UPSTREAM_ADDR: "127.0.0.1:3000"
-      # DASS_WEB_ORIGINS is intentionally NOT set here: a compose
-      # `environment:` default would shadow the value in
-      # .secrets/backend.env (env_file). Set exact browser Origin(s) for
-      # the signaling WebSocket upgrade there instead (e.g.
-      # DASS_WEB_ORIGINS=https://192.168.1.10:8080); Rust defaults to the
-      # loopback 8080 origins when it is unset.
     ports:
-      # Never change DASS_BIND_IP from loopback while insecure mode is enabled.
-      # This one port serves the Rust API/signaling and, via the internal
-      # relay above, the whole web interface.
-      - "${DASS_BIND_IP:-127.0.0.1}:8080:8080/tcp"
-      # The default shared pair. If FIRST_PORT changes, adjust these mappings
-      # to that port and FIRST_PORT + 1; Compose cannot evaluate arithmetic.
-      - "${DASS_BIND_IP:-127.0.0.1}:50000:50000/udp"
-      - "${DASS_BIND_IP:-127.0.0.1}:50001:50001/udp"
+      # This one TCP port serves the Rust API/signaling and, via the
+      # internal relay above, the whole web interface. The two UDP ports
+      # are the complete media pair, independent of session count.
+      - "${DASS_BIND_IP:-0.0.0.0}:8080:8080/tcp"
+      - "${DASS_BIND_IP:-0.0.0.0}:50000:50000/udp"
+      - "${DASS_BIND_IP:-0.0.0.0}:50001:50001/udp"
     volumes:
-      # Only runtime TLS/invite files belong here, never password source files.
+      # Runtime TLS files only (cert.pem, key.pem), mounted read-only.
       - ./.secrets/runtime:/run/dass:ro
-      # Writable SQLite database/journal and legacy import; root stays read-only.
+      # Writable SQLite database/journal; root stays read-only.
       - backend-data:/var/lib/dass
     read_only: true
     cap_drop: [ALL]

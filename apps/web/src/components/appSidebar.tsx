@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Activity, DoorOpen, FileText, LayoutDashboard, LogOut, MonitorPlay, MonitorUp,
-  PanelLeft, Radio, Settings2, Users,
+  PanelLeft, Radio, Users,
 } from "lucide-react";
 import { useWebSession } from "@/client/webSession";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,6 @@ const ADMIN_LINKS = [
   { to: "/admin/rooms", label: "Rooms", icon: DoorOpen },
   { to: "/admin/streams", label: "Streams", icon: Activity },
   { to: "/admin/logs", label: "Logs", icon: FileText },
-  { to: "/admin/settings", label: "Settings", icon: Settings2 },
 ] as const;
 
 export function AppSidebar() {

@@ -166,7 +166,6 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::config::ResourceLimits;
-    use crate::transport::TransportMode;
 
     fn test_app() -> Router {
         app(Config {
@@ -177,7 +176,6 @@ mod tests {
                 max_control_message_bytes: 16_384,
             },
             resources: ResourceLimits::default(),
-            transport_mode: TransportMode::Local,
             request_timeout: Duration::from_secs(5),
             tls: None,
             invite_file: None,
