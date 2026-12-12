@@ -32,7 +32,8 @@
 import { logDiagnostic } from "./diagnostics";
 
 export const E2EE_FRAME_OVERHEAD_BYTES = 28; // epoch(4) + counter(8) + tag(16)
-export const E2EE_MAX_FRAME_BYTES = 262_144;
+// Detailed screen-share keyframes can exceed 256 KiB. Bound each frame independently.
+export const E2EE_MAX_FRAME_BYTES = 2 * 1024 * 1024;
 export const E2EE_KEY_BYTES = 32;
 const FRAME_EPOCH_BYTES = 4;
 const FRAME_COUNTER_BYTES = 8;
@@ -232,6 +233,9 @@ export function defineVp8Envelope() {
     const marker = new Uint8Array([0x44, 0x41, 0x53, 0x32]); // DAS2, no legacy video downgrade
     const prefixLength = (bytes: Uint8Array) => (bytes[0] & 1) === 0 ? 10 : 3;
     return {
+        hasHeader(frame: ArrayBuffer): boolean {
+            return frame.byteLength >= prefixLength(new Uint8Array(frame));
+        },
         wrap(frame: ArrayBuffer, encrypted: ArrayBuffer): ArrayBuffer {
             const bytes = new Uint8Array(frame);
             const length = prefixLength(bytes);
@@ -440,6 +444,11 @@ async function transformFrame(event) {
             if (role === "encrypt") {
                 const entry = codecs.get(sendEpoch);
                 if (!entry) { counters.missingKeyFrames++; return; } // fail closed
+                // Throwing inside transform cancels this track's pipe, including later keyframes.
+                if (frame.data.byteLength > FRAME_CONSTANTS.maxFrameBytes || (video && !vp8.hasHeader(frame.data))) {
+                    counters.malformedFrames++;
+                    return;
+                }
                 const counter = sendCounter++;
                 const encrypted = await entry.cipher.encrypt(sendEpoch, counter, frame.data);
                 frame.data = video ? vp8.wrap(frame.data, encrypted) : encrypted;

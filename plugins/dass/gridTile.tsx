@@ -117,6 +117,7 @@ function GridTile({ runtime, participant, channel, width, className, focused = f
     const [playbackMessage, setPlaybackMessage] = useState("");
     const [quality, setQuality] = useState<StreamQuality>();
     const [playing, setPlaying] = useState(false);
+    const [videoDelayed, setVideoDelayed] = useState(false);
     const [windowFocused, setWindowFocused] = useState(true);
     const video = useRef<HTMLVideoElement>(null);
     const previewPreferences = callPresentation.getPreview();
@@ -155,6 +156,12 @@ function GridTile({ runtime, participant, channel, width, className, focused = f
         return attachTilePlayback(element, paused || previewPaused ? undefined : stream, true, () => setPlaybackMessage("Playback was blocked."));
     }, [stream, paused, previewPaused]);
     useEffect(() => {
+        setVideoDelayed(false);
+        if (!stream || local || paused || playing || playbackMessage) return;
+        const timer = setTimeout(() => setVideoDelayed(true), 15_000);
+        return () => clearTimeout(timer);
+    }, [stream, local, paused, playing, playbackMessage]);
+    useEffect(() => {
         setQuality(streamTrackQuality(stream?.getVideoTracks()[0]?.getSettings()));
     }, [stream]);
     useEffect(() => {
@@ -192,7 +199,11 @@ function GridTile({ runtime, participant, channel, width, className, focused = f
             }} />
         {previewPaused ? <div className={classes("vc-dass-grid-placeholder", "vc-dass-grid-preview-status")}><Paragraph role="status">
             {previewPreferences.showPreview ? "Your preview is paused while Discord is unfocused." : "Your screen share preview is hidden."}
-        </Paragraph></div> : !playing && !paused && <NativeStreamLoading message={playbackMessage || undefined} />}
+        </Paragraph></div> : !playing && !paused && (videoDelayed
+            ? <div className={classes("vc-dass-grid-placeholder", "vc-dass-grid-preview-status")}><Paragraph role="status">
+                No video yet. Ask the streamer to restart screen sharing. Playback will resume when video arrives.
+            </Paragraph></div>
+            : <NativeStreamLoading message={playbackMessage || undefined} />)}
     </div>;
     else if (local) content = <NativeStreamLoading message={publisher.message} />;
     else if (receiving || watching?.phase === "loading") content = <NativeStreamLoading message={watching?.message} />;

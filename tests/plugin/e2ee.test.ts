@@ -246,6 +246,15 @@ describe("transform worker scope", () => {
         expect(stats.authenticationFailures).toBe(0);
         expect(stats.headerMismatches).toBe(2);
         expect(stats.pipelineFailed).toBe(false);
+        videoEncrypt.pushFrame(new ArrayBuffer(E2EE_MAX_FRAME_BYTES + 1));
+        videoEncrypt.pushFrame(new ArrayBuffer(9)); // truncated VP8 keyframe
+        videoEncrypt.pushFrame(new Uint8Array([1, 0]).buffer); // truncated delta
+        const keyframe = new Uint8Array(512 * 1024);
+        keyframe.set([0x10, 0, 0, 0x9d, 1, 0x2a, 0x80, 7, 0x38, 4]);
+        keyframe[keyframe.length - 1] = 123;
+        const recovered = await videoEncrypt.sendFrame(keyframe.buffer);
+        expect((await videoDecrypt.sendFrame(recovered.value.data)).value.data).toEqual(keyframe.buffer);
+        expect(await videoEncrypt.stats()).toMatchObject({ malformedFrames: 3, outputFrames: 3, pipelineFailed: false });
         for (const transform of [encryptA, encryptB, decryptA, decryptB, videoEncrypt, videoDecrypt]) await transform.close();
     });
 });
