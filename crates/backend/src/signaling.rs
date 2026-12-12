@@ -1700,12 +1700,22 @@ async fn close(socket: &mut WebSocket, session: Option<&JoinedSession>, reason: 
     .await;
 }
 
+/// Whether `account` still authenticates with the credential hash captured at
+/// login. Policy reloads are scoped to the affected account: adding an
+/// unrelated user, or editing another account, must not revoke live sessions
+/// (publishers/viewers and their media) that are still current.
+fn credential_current(store: &InviteStore, account: &str, password_hash: &str) -> bool {
+    store
+        .current(account)
+        .is_some_and(|invite| invite.password_hash == password_hash)
+}
+
 async fn login(
     socket: &mut WebSocket,
     state: &mut SignalingState,
     failure_request_id: &mut String,
     observed_ip: Option<IpAddr>,
-) -> Result<(String, AccountLease, Option<WebGrant>), ErrorCode> {
+) -> Result<(String, AccountLease, Option<WebGrant>, String), ErrorCode> {
     let Some(Ok(Message::Text(text))) = socket.recv().await else {
         return Err(ErrorCode::InvalidMessage);
     };
@@ -1741,15 +1751,13 @@ async fn login(
             .authorize(token)
             .ok_or(ErrorCode::Unauthorized)?;
         let policy = state.invites.borrow_and_update();
-        if policy
-            .current(&grant.username)
-            .is_none_or(|user| user.password_hash != grant.password_hash)
-        {
+        if !credential_current(&policy, &grant.username, &grant.password_hash) {
             return Err(ErrorCode::Unauthorized);
         }
         drop(policy);
+        let password_hash = grant.password_hash.clone();
         let lease = state.claim_account(grant.username.clone(), true)?;
-        return Ok((message.request_id, lease, Some(grant)));
+        return Ok((message.request_id, lease, Some(grant), password_hash));
     }
     let permit = state
         .verifications
@@ -1772,15 +1780,19 @@ async fn login(
     .await
     .map_err(|_| ErrorCode::Unauthorized)?
     .map_err(|_| ErrorCode::Unauthorized)?;
-    let current_policy = state.invites.borrow();
-    if !Arc::ptr_eq(&invites, &current_policy) || state.invites.has_changed().unwrap_or(true) {
-        return Err(ErrorCode::Unauthorized);
-    }
-    if current_policy.current(&account).is_none() {
+    // The credential may only be rejected if this account was removed or its
+    // password changed while verification ran. An unrelated account change
+    // (for example an administrator adding a user) leaves the verified
+    // credential current and must not fail this login.
+    let password_hash = invites
+        .current(&account)
+        .map(|invite| invite.password_hash.clone())
+        .ok_or(ErrorCode::Unauthorized)?;
+    if !credential_current(&state.invites.borrow(), &account, &password_hash) {
         return Err(ErrorCode::Unauthorized);
     }
     let lease = state.claim_account(account, account_login)?;
-    Ok((message.request_id, lease, None))
+    Ok((message.request_id, lease, None, password_hash))
 }
 
 fn remember_request(seen: &mut HashSet<String>, request_id: &str) -> Result<(), ErrorCode> {
@@ -1857,7 +1869,7 @@ async fn run(
         ),
     )
     .await;
-    let (request_id, identity, mut web_grant) = match result {
+    let (request_id, identity, mut web_grant, password_hash) = match result {
         Ok(Ok(value)) => {
             state.metrics.login_succeeded();
             value
@@ -1934,8 +1946,14 @@ async fn run(
                 break;
             }
             _ = state.invites.changed() => {
-                close(&mut socket, session.as_ref(), CloseReason::Revoked).await;
-                break;
+                // A policy reload revokes only the account whose credential
+                // stopped being current (removed, or password changed). Any
+                // other reload — adding a user, editing a display name —
+                // leaves this session, and its media, untouched.
+                if !credential_current(&state.invites.borrow(), &account, &password_hash) {
+                    close(&mut socket, session.as_ref(), CloseReason::Revoked).await;
+                    break;
+                }
             }
             _ = tick.tick() => {
                 if now_seconds().ok().is_none_or(|now| now >= expires) || Instant::now() >= expiry_deadline {
@@ -2037,7 +2055,9 @@ async fn run(
                     break;
                 }
                 let store = state.invites.borrow().clone();
-                if store.current(&account).is_none() || Instant::now() >= expiry_deadline {
+                if !credential_current(&store, &account, &password_hash)
+                    || Instant::now() >= expiry_deadline
+                {
                     close(&mut socket, session.as_ref(), CloseReason::Expired).await;
                     break;
                 }
@@ -3746,6 +3766,59 @@ mod network_tests {
         let result = response(&mut client).await;
         assert_eq!(result["operation"]["reason"], "revoked");
         let _ = authenticated_at;
+    }
+
+    #[tokio::test]
+    async fn unrelated_policy_reload_keeps_live_session_but_own_change_revokes() {
+        let server = start().await;
+        let mut client = authenticate(&server).await;
+        join(&mut client, "room_1", "join_1").await;
+        let invite = server
+            .invites
+            .borrow()
+            .current("network_invite")
+            .unwrap()
+            .clone();
+        let unchanged = crate::auth::User {
+            username: invite.invite_id.clone(),
+            password_hash: invite.password_hash.clone(),
+            display_name: invite.display_name.clone(),
+        };
+        // An administrator adding a new user reloads the whole policy. The
+        // live publisher/viewer session above must survive it: its media is
+        // not torn down because an unrelated account appeared.
+        let carol = create_user("carol".into(), "a long carol password", None).unwrap();
+        let store = InviteStore::from_users_bytes(
+            &serde_json::to_vec(&UsersFile {
+                version: 2,
+                users: vec![unchanged, carol],
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        server.invites.send_replace(Arc::new(store));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let directory = request(
+            &mut client,
+            "directory_after_reload",
+            serde_json::json!({ "type": "directory", "room_id": "room_1" }),
+        )
+        .await;
+        assert_eq!(directory["operation"]["type"], "directory");
+        // Changing this account's own password (new hash) is a revocation:
+        // the live session closes instead of serving with stale credentials.
+        let changed = create_user("network_invite".into(), "a replacement password", None).unwrap();
+        let store = InviteStore::from_users_bytes(
+            &serde_json::to_vec(&UsersFile {
+                version: 2,
+                users: vec![changed],
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        server.invites.send_replace(Arc::new(store));
+        let closed = response(&mut client).await;
+        assert_eq!(closed["operation"]["reason"], "revoked");
     }
 
     #[tokio::test]

@@ -37,8 +37,11 @@ session limit instead of the experimental ten-minute limit. RTC uses the same
 ceiling; TCP allows an additional 60 seconds for authentication and graceful
 closure. This is still a bounded session, not indefinite sharing. A publisher
 with no viewers is not stopped for that reason alone. Setup deadlines, the
-30-second backend accepted-packet inactivity timeout, capacity limits and
-policy-reload revocation remain enforced.
+30-second backend accepted-packet inactivity timeout and capacity limits
+remain enforced. Account-policy reloads are scoped to the affected account:
+adding a user or editing another account no longer revokes any live session.
+Only removing an account or changing its password closes that account's own
+sessions; a failed policy commit still fails closed for everyone.
 
 The client gives transient WebRTC `disconnected` states 15 seconds to recover
 without discarding capture, the receiver or E2EE state. Recovery cancels that
@@ -270,7 +273,16 @@ access was denied; real publisher/viewer sound acceptance is also outstanding.
 Unexpected viewer disconnection is not proof that the publisher ended its stream.
 Browser video controls are removed. Call-level fullscreen/popout controls retain
 their native routes, but popout media/audio handoff still needs runtime testing;
-individual tile popouts and zoom are unavailable. Tile overlays use DASS-owned
+individual tile popouts and zoom are unavailable. Discord's picture-in-picture
+popup (the floating preview while browsing outside the call view) now also
+opens for DASS: the native opener counted only native streams/cameras, so a
+DASS-only call closed the popup again; it now counts a DASS own-stream preview
+or a focused remote stream that is actually being received, and the popup
+renders the DASS-owned tile with its audio inside the native popup chrome
+(the native PiP switch menu still lists native participants only). The patch
+anchors were verified against the live client factories on 2026-12-12; real
+PiP playback and return-to-call behavior still need runtime acceptance with
+the rebuilt plugin. Tile overlays use DASS-owned
 hover/focus styling rather than the complete native idle/overlay implementation.
 The name/screen-icon pill is now independently anchored 12px from the frame's
 lower-left corner. Native controls-bottom offsets raise only the actions, not
@@ -703,7 +715,7 @@ What the installer does, in order:
    `bun scripts/install.mjs` runs never pull unless `--update` is passed.
 3. **Build through the existing adapter.** The installer runs
    `bun scripts/build-plugin.mjs` unchanged (Equicord
-   `d4c6a3be8a2b40db5ff4342148aaa5912efce903` 1.15.20.0, Equibop
+   `96c4bc842e6a35942754d246ed9f691896ceb21e` 1.15.22.1, Equibop
    `033422bb7431ea75791f003016613e9fb32cb464` 3.3.6) and verifies
    `build/Equicord/dist/desktop/patcher.js` and
    `build/Equicord/dist/equibop/main.js` exist. A failed build stops before
@@ -807,11 +819,19 @@ bun scripts/build-plugin.mjs
 ```
 
 The current build adapter targets Equicord
-`d4c6a3be8a2b40db5ff4342148aaa5912efce903` (1.15.20.0, upstream `dev`), alongside the
-Equibop submodule `033422bb7431ea75791f003016613e9fb32cb464` (3.3.6, upstream `main`).
-Equicord's dependency declarations, catalogs and build scripts are unchanged from the
-previous pin, so the existing Bun lock is retained. With Bun 1.4.5 on 2026-12-06,
-lint, typecheck and both bundles passed. GUI loading and capture remain unverified.
+`96c4bc842e6a35942754d246ed9f691896ceb21e` (1.15.22.1, upstream `dev` release tag
+`v1.15.22.1`), alongside the Equibop submodule
+`033422bb7431ea75791f003016613e9fb32cb464` (3.3.6, upstream `main`; re-checked on
+2026-12-12, upstream `main` had not advanced). The later Equicord dev tip
+`a35dd13a88fd0f55d50290e1583b6dce71055d17` is excluded because upstream TypingTweaks
+`b6d8b94ad` breaks upstream's own `testTsc` (TS1016). This update changed
+Equicord's catalogs, so the Bun lock in `tooling/equicord` was intentionally
+regenerated on 2026-12-12 (oxlint 1.97.0, @electron/asar 4.3.4, @ffmpeg/* 0.12.15/0.12.2,
+@types/node 26.6.12, puppeteer-core 25.19.0, fflate 0.8.4, ts-pattern 5.9.2);
+upstream also removed the web-only `zip-local` dependency (the web build now zips
+with `fflate`) and stopped quoting some catalog versions, which the manifest
+adapter now handles. With Bun 1.4.5 on 2026-12-12, lint, typecheck and both
+bundles passed with the regenerated lock. GUI loading and capture remain unverified.
 Upstream now lints with oxlint, which skips the
 gitignored `src/userplugins` directory when walking paths, so the adapter passes
 each staged TypeScript file explicitly.

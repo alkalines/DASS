@@ -16,16 +16,16 @@ import type { ComponentType } from "react";
 
 import { forgetRememberedAccount, readRememberedAccount, writeRememberedAccount } from "./accountStorage";
 import { createCallDiscovery } from "./callDiscovery";
-import { isDassParticipant, isFocusedDassWatch, participantTitle, projectParticipants } from "./callPresentation";
+import { isDassParticipant, isFocusedDassWatch, participantTitle, pipParticipantFor, projectParticipants } from "./callPresentation";
 import { LocalCaptureCheck } from "./capture";
 import { getCaptureBridge, stopCaptureHost } from "./captureHost";
 import { DiscoveryController } from "./controller";
 import { useDassGoLive } from "./desktopCapture";
 import { logDiagnostic } from "../../clients/spike/diagnostics";
-import { DISCORD_GO_LIVE_PATCHES, DISCORD_PRESENTATION_PATCHES, DISCORD_SHARE_PATCHES, getDiscordBuildWarning, isLocalPublisherLive, type PublishIntent, routePublish, routeWatch, type WatchIntent } from "./discordAdapter";
+import { DISCORD_GO_LIVE_PATCHES, DISCORD_PIP_PATCHES, DISCORD_PRESENTATION_PATCHES, DISCORD_SHARE_PATCHES, getDiscordBuildWarning, isLocalPublisherLive, type PublishIntent, routePublish, routeWatch, type WatchIntent } from "./discordAdapter";
 import { configureIdentityBackend, defaultIdentityStore } from "./e2eeIdentity";
 import { gridShares, gridTileKeyExtractor, isDassTileKey } from "./gridPresentation";
-import { CallAudioControl, callPresentation, type CallTileProps, type CallViewProps, type FocusedCallProps, type GridRuntime, type GridTileRenderer, NativeCallView, NativeGridTile, type TileAction, useFocusedCallProps, useFocusedWatchingState, useGridTiles, useHasGridShares } from "./gridTile";
+import { CallAudioControl, callPresentation, type CallTileProps, type CallViewProps, type FocusedCallProps, type GridRuntime, type GridTileRenderer, NativeCallView, NativeGridTile, PipStreamAudio, type TileAction, useFocusedCallProps, useFocusedWatchingState, useGridTiles, useHasGridShares } from "./gridTile";
 import { captureCallTileOverlay } from "./nativeTile";
 import { hasAcceptedPublishCapture, PublishController } from "./publishing";
 import type { DassShare } from "./routing";
@@ -121,6 +121,15 @@ const gridRuntime: GridRuntime = { publisher, directory, watches, currentCall, i
 
 function currentParticipants(channelId: string) {
     return projectParticipants(gridShares(channelId, currentCall(), pluginActive, !!publisher.getPreviewStream(), directory.getSnapshot(), watches.getSnapshot()));
+}
+
+/** The DASS participant for Discord's picture-in-picture popup in the current call, if one qualifies. */
+function currentPipParticipant() {
+    if (!pluginActive) return undefined;
+    const channelId = currentCall();
+    if (!channelId) return undefined;
+    const participants = currentParticipants(channelId);
+    return pipParticipantFor(callPresentation.getSelected(channelId, participants), participants, watches.getSnapshot());
 }
 
 const DassSidebarBody = ErrorBoundary.wrap(StreamSidebarBody, { message: "DASS stream card failed." });
@@ -319,7 +328,7 @@ export default definePlugin({
             }
         }
     }],
-    patches: [...DISCORD_SHARE_PATCHES, ...DISCORD_GO_LIVE_PATCHES, ...DISCORD_PRESENTATION_PATCHES],
+    patches: [...DISCORD_SHARE_PATCHES, ...DISCORD_GO_LIVE_PATCHES, ...DISCORD_PRESENTATION_PATCHES, ...DISCORD_PIP_PATCHES],
     settingsAboutComponent: () => <Paragraph>Configure your account once, then use the call's Share button. On Discord desktop, choosing DASS opens Discord's own Go Live picker and captures the chosen source, quality and stream audio for DASS. Supported builds route DASS tiles through the call grid, focused layout and filmstrip, with independent share audio controls and a local sidebar card. Runtime verification, zoom, individual tile popouts and remote voice-row badges remain incomplete. The temporary test viewer remains in Advanced options.</Paragraph>,
     useDassGoLive,
     ShareButton(props: ShareButtonProps) {
@@ -383,6 +392,24 @@ export default definePlugin({
     },
     renderCallAudio(participant: unknown) {
         return isDassParticipant(participant) && participant.dassShare.kind === "remote" ? <CallAudioControl /> : null;
+    },
+    /** Discord's PiP opener condition (native streams/cameras only): DASS content opens the popup too. */
+    hasPipContent(channelId: string) {
+        return channelId === currentCall() && !!currentPipParticipant();
+    },
+    /** PiP content participant: the qualifying DASS participant, otherwise the native one unchanged. */
+    pipParticipant(nativeParticipant: unknown) {
+        return currentPipParticipant() ?? nativeParticipant;
+    },
+    /** DASS-owned tile (plus audible playback) inside Discord's PiP popup chrome. */
+    renderPipTile(participant: Parameters<typeof participantTitle>[0], channel: { id: string; }, width: number) {
+        const share = participant.dassShare;
+        const stream = share.kind === "remote" ? watches.getSnapshot().find(status => status.phase === "watching" && !!status.stream
+            && status.watchingShare?.roomId === share.share.roomId && status.watchingShare.shareId === share.share.shareId)?.stream : undefined;
+        return <>
+            <NativeGridTile runtime={gridRuntime} participant={participant} channel={channel} width={width} />
+            {stream && <PipStreamAudio stream={stream} />}
+        </>;
     },
     useFocusedWatchingState(channelId: string) {
         return useFocusedWatchingState(gridRuntime, channelId);

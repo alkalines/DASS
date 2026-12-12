@@ -289,10 +289,44 @@ const PRESENTATION_PATCHES = [{
     }]
 }];
 
+/**
+ * Discord's picture-in-picture popup (the floating preview shown while
+ * browsing outside the call view). Its opener only opens the popup when a
+ * native stream or camera video exists in native stores, so a DASS-only call
+ * never shows it and an open popup is closed again (`hasPipContent` adds the
+ * DASS condition). The popup content component assumes a native participant
+ * with a Discord user; DASS participants are routed to a DASS-owned tile
+ * instead, and the native disconnect button stays off for them.
+ */
+const PIP_PATCHES = [{
+    find: /\i\.A\.getAllActiveStreams\(\)\.some\(\i=>!\i\.A\.isParticipantPoppedOut\(\i,\(0,\i\._z\)\(\i\)\)\)/,
+    group: true,
+    replacement: [{
+        match: /(let (\i)=)(null!=(\i)&&\i\.A\.getAllActiveStreams\(\)\.some\(\i=>!\i\.A\.isParticipantPoppedOut\(\4,\(0,\i\._z\)\(\i\)\)\))/,
+        replace: "$1($self.hasPipContent($4)||$3)"
+    }]
+}, {
+    find: /getScreenMessage\(\)\{let\{participantOnScreen:/,
+    group: true,
+    replacement: [{
+        match: /get viewProperties\(\)\{let\{participantOnScreen:(\i),currentUserId:(\i),channel:(\i)\}=this\.props,(\i)=\(0,(\i)\.Ay\)\(\1\),(\i)=null!=\1&&\1\.type!==(\i)\.lp\.ACTIVITY&&\1\.user\.id===\2;return\{canPopout:\4&&!\6,canSettings:\4&&\6,canStopStream:\4,canSeeViewers:\4,canSeeParticipantName:(\([^)]*\))&&\3\.type!==(\i)\.rbe\.DM,canDisconnect:!\4,isSelf:\6\}/,
+        replace: (_: string, participant: string, currentUser: string, channelVar: string, isStream: string, streamModule: string,
+            selfVar: string, participantModule: string, participantName: string, dmModule: string) =>
+            `get viewProperties(){let{participantOnScreen:${participant},currentUserId:${currentUser},channel:${channelVar}}=this.props,${isStream}=(0,${streamModule}.Ay)(${participant}),${selfVar}=null!=${participant}?($self.isDassParticipant(${participant})?${participant}.dassShare.kind==="local":${participant}.type!==${participantModule}.lp.ACTIVITY&&${participant}.user.id===${currentUser}):!1;return{canPopout:${isStream}&&!${selfVar},canSettings:${isStream}&&${selfVar},canStopStream:${isStream},canSeeViewers:${isStream},canSeeParticipantName:${participantName}&&${channelVar}.type!==${dmModule}.rbe.DM,canDisconnect:!${isStream}&&!$self.isDassParticipant(${participant}),isSelf:${selfVar}}`
+    }, {
+        match: /(\(0,\i\.Ay\)\((\i)\)\?c=)(\(0,\i\.jsx\)\(\i\.A,\{streamKey:)/,
+        replace: "$self.isDassParticipant($2)?c=$self.renderPipTile($2,this.props.channel,this.props.width):$1$3"
+    }, {
+        match: /(\(0,\i\.jsx\)\(ec,\{channel:\i,streamId:\i,participantOnScreen:)(\i)(,isVideoAvailable:)/,
+        replace: "$1$self.pipParticipant($2)$3"
+    }]
+}];
+
 export const APPROVED_DISCORD_BUILDS: readonly number[] = [634304, 637268, 638651, 661871, 670026, 679109];
 export const DISCORD_SHARE_PATCHES = SHARE_PATCHES;
 export const DISCORD_GO_LIVE_PATCHES = GO_LIVE_PATCHES;
 export const DISCORD_PRESENTATION_PATCHES = PRESENTATION_PATCHES;
+export const DISCORD_PIP_PATCHES = PIP_PATCHES;
 
 export function getDiscordBuildWarning(build: number): string | undefined {
     if (!APPROVED_DISCORD_BUILDS.includes(build))

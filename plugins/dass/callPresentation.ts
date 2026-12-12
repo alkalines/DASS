@@ -31,6 +31,26 @@ export function sliderPlaybackVolume(sliderPercent: number) {
     return (Math.max(0, Math.min(100, sliderPercent)) / 100) ** 2.8;
 }
 
+/**
+ * The DASS participant Discord's picture-in-picture popup should show, if any.
+ * Follows native PiP semantics: your own stream shows its preview, and a
+ * remote stream shows once it was focused (clicked) and is actually being
+ * received. A merely listed or still-loading remote share never auto-opens.
+ */
+export function pipParticipantFor(selected: DassParticipant | undefined, participants: readonly DassParticipant[],
+    watches: readonly WatchStatus[]): DassParticipant | undefined {
+    const receiving = (candidate: DassParticipant) => {
+        if (candidate.dassShare.kind !== "remote") return false;
+        const { share } = candidate.dassShare;
+        return watches.some(status => status.phase === "watching" && !!status.stream
+            && status.watchingShare?.roomId === share.roomId && status.watchingShare.shareId === share.shareId);
+    };
+    if (selected?.dassShare.kind === "local") return selected;
+    if (selected?.dassShare.kind === "remote" && receiving(selected)) return selected;
+    if (selected?.dassShare.kind === "remote") return undefined;
+    return participants.find(receiving) ?? participants.find(participant => participant.dassShare.kind === "local");
+}
+
 export function isFocusedDassWatch(participant: unknown, watches: readonly WatchStatus[], channelId: string) {
     if (!isDassParticipant(participant) || participant.dassShare.kind !== "remote" || participant.dassShare.share.roomId !== channelId) return false;
     const { shareId } = participant.dassShare.share;

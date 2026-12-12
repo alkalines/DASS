@@ -229,6 +229,30 @@ function AudioControl() {
 
 export const CallAudioControl = ErrorBoundary.wrap(AudioControl, { message: "DASS audio controls failed." });
 
+/**
+ * Audible playback for a watched stream shown in Discord's picture-in-picture
+ * popup. The call view is unmounted while browsing other channels, so the
+ * popup owns playback there (same mute/volume state as the call view); the
+ * popup closes before the call view remounts, so only one owner plays.
+ */
+function PipAudio({ stream }: { stream: MediaStream; }) {
+    const [, update] = useState(0);
+    const [blocked, setBlocked] = useState(false);
+    const [playRequest, setPlayRequest] = useState(0);
+    useEffect(() => callPresentation.subscribe(() => update(version => version + 1)), []);
+    const { muted, sliderPercent } = callPresentation.getAudio();
+    return <>
+        <StreamAudio stream={stream} muted={muted} sliderPercent={sliderPercent} playRequest={playRequest}
+            onBlocked={(_stream, isBlocked) => setBlocked(isBlocked)} />
+        {blocked && <Button className="vc-dass-play-audio" size="small" onClick={event => {
+            event.stopPropagation();
+            setPlayRequest(request => request + 1);
+        }}>Play stream audio</Button>}
+    </>;
+}
+
+export const PipStreamAudio = ErrorBoundary.wrap(PipAudio, { message: "DASS PiP audio failed." });
+
 interface NativeCallProps {
     channel: { id: string; isGuildStageVoice(): boolean; };
     inCall: boolean;
