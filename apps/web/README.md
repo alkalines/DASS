@@ -12,6 +12,16 @@ cookies), fetches discovery (`/v1/capabilities`) server-side, and injects
 runtime configuration (public signaling URL) at request time. Browser
 signaling and media always go directly to the Rust backend.
 
+Choose a room name (or a Discord channel ID) and share the `?room=…` link.
+**Join room** opens the screen stage without microphone capture. **Watch**
+requests approval from each host; add more streams without closing the first.
+Each tile has its own mute and close controls. Playback tries sound first,
+then starts muted if the browser blocks it. **Share screen** can run alongside
+watching on supported browsers. Select audio in the browser’s share picker;
+if no audio track is offered or selected, the share is video only. Moving
+between DASS pages keeps the call running. Use the call bar to return,
+stop sharing or leave. Leaving, signing out or closing the page ends the call.
+
 ## Run
 
 From the repository root:

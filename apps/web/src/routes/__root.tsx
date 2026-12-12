@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { HeadContent, Navigate, Outlet, Scripts, createRootRoute, useRouterState } from "@tanstack/react-router";
+import { HeadContent, Navigate, Outlet, Scripts, createRootRoute, retainSearchParams, useRouterState } from "@tanstack/react-router";
+import { CallRoom } from "@/components/callRoom";
 import { useWebSession, WebSessionProvider } from "@/client/webSession";
 import { AppSidebar } from "@/components/appSidebar";
 import { SignIn } from "@/components/signIn";
@@ -14,6 +15,11 @@ function signalingOriginFromEnv(): string | undefined {
 }
 
 export const Route = createRootRoute({
+  validateSearch: (search: Record<string, unknown>): { room?: string } => {
+    const room = Number.isSafeInteger(search.room) ? String(search.room) : search.room;
+    return { room: typeof room === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(room) ? room : undefined };
+  },
+  search: { middlewares: [retainSearchParams(["room"])] },
   headers: ({ ssr }) => ({
     "Content-Security-Policy": buildContentSecurityPolicy(ssr?.nonce, signalingOriginFromEnv()),
     "X-Content-Type-Options": "nosniff",
@@ -43,6 +49,7 @@ function RootComponent() {
 function Application() {
   const { account, signOut } = useWebSession();
   const path = useRouterState({ select: (state) => state.location.pathname.replace(/\/$/, "") });
+  const { room = "general" } = Route.useSearch();
   if (!account) return <SignIn />;
   if (account.admin === "setup") {
     if (path !== "/admin/administrators") return <Navigate to="/admin/administrators" replace />;
@@ -56,7 +63,8 @@ function Application() {
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
       <AppSidebar />
-      <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8">
+      <main className="min-w-0">
+        <CallRoom room={room} compact={path !== ""} />
         <Outlet />
       </main>
     </div>

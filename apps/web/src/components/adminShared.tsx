@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorMessage } from "@/client/adminApi";
 
 export function AdminPageCard({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
+    <section className="admin-page">
+      <header className="border-b px-4 py-4 sm:px-6">
+        <h1 className="text-lg font-semibold">{title}</h1>
+        {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+      </header>
+      <div className="min-w-0 p-4 sm:p-6">{children}</div>
+    </section>
   );
 }
 

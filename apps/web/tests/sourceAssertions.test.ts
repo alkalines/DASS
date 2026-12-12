@@ -10,7 +10,7 @@ function readSource(relative: string): string {
 
 describe("browser safety source invariants", () => {
   test("no microphone capture is requested anywhere in the browser client", () => {
-    for (const file of ["routes/index.tsx", "client/publishSession.ts", "client/watchSession.ts", "client/browserSession.ts"]) {
+    for (const file of ["components/callRoom.tsx", "client/publishSession.ts", "client/watchSession.ts", "client/browserSession.ts"]) {
       expect(readSource(file)).not.toContain(".getUserMedia(");
       expect(readSource(file)).not.toContain("getUserMedia({");
     }
@@ -18,7 +18,7 @@ describe("browser safety source invariants", () => {
 
   test("passwords are never written to web storage or cookies", () => {
     const combined = [
-      readSource("routes/index.tsx"),
+      readSource("components/callRoom.tsx"),
       readSource("client/browserSession.ts"),
       readSource("client/browserIdentity.ts"),
       readSource("client/adminApi.ts"),
@@ -37,15 +37,15 @@ describe("browser safety source invariants", () => {
   });
 
   test("the room survives reloads via the link, and pending watches say so", () => {
-    const index = readSource("routes/index.tsx");
-    expect(index).toContain("validateSearch");
+    const index = readSource("components/callRoom.tsx");
+    expect(readSource("routes/__root.tsx")).toContain("validateSearch");
     expect(index).toContain("search: { room: nextRoom }");
     expect(index).toContain("Waiting for the publisher to approve");
     expect(index).toContain("Your share");
   });
 
   test("share start goes through getDisplayMedia only, after capability checks", () => {
-    const index = readSource("routes/index.tsx");
+    const index = readSource("components/callRoom.tsx");
     expect(index).toContain("getDisplayMedia");
     expect(index).toContain("canShare");
   });

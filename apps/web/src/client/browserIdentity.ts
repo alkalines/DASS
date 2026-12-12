@@ -68,8 +68,23 @@ export class BrowserIdentityStore implements IdentityStore {
   }
 }
 
+const identities = new WeakMap<IdentityStore, Promise<E2eeIdentity>>();
+
 /** Load or create the device identity once. Persistence is best-effort. */
-export async function deviceIdentity(store: IdentityStore): Promise<E2eeIdentity> {
+export function deviceIdentity(store: IdentityStore): Promise<E2eeIdentity> {
+  // A first watch and a simultaneous share must not generate different keys.
+  let identity = identities.get(store);
+  if (!identity) {
+    identity = loadIdentity(store).catch(error => {
+      identities.delete(store);
+      throw error;
+    });
+    identities.set(store, identity);
+  }
+  return identity;
+}
+
+async function loadIdentity(store: IdentityStore): Promise<E2eeIdentity> {
   const stored = await store.readDevice().catch(() => undefined);
   if (stored) {
     return {
@@ -153,15 +168,7 @@ export function createBrowserIdentityStore(): BrowserIdentityStore {
   return new BrowserIdentityStore(new MemoryBackend());
 }
 
-let cachedIdentity: Promise<E2eeIdentity> | undefined;
 let cachedStore: BrowserIdentityStore | undefined;
-
-/** Process-wide browser identity (one per tab load). */
-export function browserDeviceIdentity(): Promise<E2eeIdentity> {
-  cachedStore ??= createBrowserIdentityStore();
-  cachedIdentity ??= deviceIdentity(cachedStore);
-  return cachedIdentity;
-}
 
 export function browserIdentityStore(): BrowserIdentityStore {
   cachedStore ??= createBrowserIdentityStore();

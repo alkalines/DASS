@@ -213,9 +213,15 @@ describe("display capture lease", () => {
       getVideoTracks: () => [video],
       getAudioTracks: () => [audio],
     } as unknown as MediaStream;
-    const lease = createDisplayCapture(stream, true);
+    const lease = createDisplayCapture(stream);
+    expect(lease.audioSelected).toBe(true);
     lease.release();
     lease.release();
     expect(stops).toBe(2);
+  });
+
+  test("a picker without display audio produces a video-only lease", () => {
+    const stream = { getAudioTracks: () => [] } as unknown as MediaStream;
+    expect(createDisplayCapture(stream).audioSelected).toBe(false);
   });
 });

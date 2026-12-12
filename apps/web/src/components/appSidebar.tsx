@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
-  Activity, DoorOpen, FileText, LayoutDashboard, LogOut, MonitorPlay, MonitorUp,
+  Activity, DoorOpen, FileText, LayoutDashboard, LogOut, MonitorPlay,
   PanelLeft, Radio, Users,
 } from "lucide-react";
 import { useWebSession } from "@/client/webSession";
@@ -35,7 +35,7 @@ export function AppSidebar() {
         <Button
           variant="ghost"
           size="icon"
-          className="md:hidden"
+          className="size-11 md:hidden"
           aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
           aria-controls="app-navigation"
           aria-expanded={mobileOpen}
@@ -49,15 +49,8 @@ export function AppSidebar() {
           <SidebarGroup label="Workspace">
             <li>
               <SidebarMenuButton asChild>
-                <Link to="/" activeOptions={{ exact: true, includeHash: true }} onClick={closeMobile}>
-                  <Radio aria-hidden="true" /> Watch &amp; rooms
-                </Link>
-              </SidebarMenuButton>
-            </li>
-            <li>
-              <SidebarMenuButton asChild>
-                <Link to="/" hash="share" activeOptions={{ exact: true, includeHash: true }} onClick={closeMobile}>
-                  <MonitorUp aria-hidden="true" /> Share screen
+                <Link to="/" search={true} activeOptions={{ exact: true }} onClick={closeMobile}>
+                  <Radio aria-hidden="true" /> Stream room
                 </Link>
               </SidebarMenuButton>
             </li>

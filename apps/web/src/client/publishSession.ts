@@ -272,11 +272,11 @@ export class BrowserPublishSession {
   }
 }
 
-export function createDisplayCapture(stream: MediaStream, audioSelected: boolean): CaptureLease {
+export function createDisplayCapture(stream: MediaStream): CaptureLease {
   let released = false;
   return {
     stream,
-    audioSelected,
+    audioSelected: stream.getAudioTracks().length > 0,
     release() {
       if (released) return;
       released = true;
