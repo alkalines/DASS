@@ -59,6 +59,8 @@ COPY --from=builder /workspace/target/release/dass-backend /usr/local/bin/dass-b
 COPY --from=web-builder /app/dist/dass-web /usr/local/bin/dass-web
 COPY --chmod=755 docker/backend/entrypoint.sh /usr/local/bin/dass-entrypoint
 USER 10001:10001
-EXPOSE 3000/tcp 8080/tcp 50000/udp 50001/udp
+# 8080 is the only published HTTP port: Rust serves its API/signaling there
+# and relays web UI requests internally to dass-web on container loopback.
+EXPOSE 8080/tcp 50000/udp 50001/udp
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/dass-entrypoint"]

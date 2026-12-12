@@ -86,10 +86,15 @@ interface (watch anywhere, share where the browser supports screen capture).
   service is added, and the per-session ICE-lite handling on the shared
   UDP media ports stays — it is connectivity checking, not discovery.
 - **Deployment**: the non-root, read-only `backend` container runs the compiled
-  `dass-web` executable alongside `dass-backend` and publishes the web listener
-  on host loopback port 3000. The web binary uses container loopback for the
-  admin proxy and discovery by default. Browser signaling still connects
-  directly to Rust on the configured WSS endpoint.
+  `dass-web` executable alongside `dass-backend`. Only the Rust server port
+  is published: `dass-web` binds container loopback (unpublished) and Rust
+  relays unmatched GET/HEAD page/asset requests to it internally, so the
+  web interface, admin API and signaling share the one server origin/port.
+  For deployments that reach `dass-web` directly it still uses container
+  loopback for the admin proxy and discovery by default. Browser signaling
+  still connects directly to Rust on the configured WSS endpoint, and
+  `dass-web` request logs (method/pathname/status/duration only) go to the
+  container log.
 - **Constraint supersession (explicit)**: this proposal **narrows** two
   current `AGENTS.md` rules — "Do not introduce … a TypeScript backend, or a
   separate control-plane service" and "The backend is one Rust executable".

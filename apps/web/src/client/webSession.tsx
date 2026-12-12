@@ -122,7 +122,7 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
     let refresh: Promise<string> | undefined;
     const token = () => {
       refresh ??= restoreAccount(signal).then((restored) => {
-        if (restored.username !== saved.username) throw new AdminApiError(401, "Your remembered account changed.");
+        if (!restored || restored.username !== saved.username) throw new AdminApiError(401, "Your remembered account changed.");
         return restored.token;
       }).finally(() => { refresh = undefined; });
       return refresh;
@@ -150,7 +150,7 @@ export function WebSessionProvider({ children }: { children: ReactNode }) {
       cancellation.current = controller;
       setSigningIn(true);
       void restoreAccount(signal).then((saved) => {
-        if (!signal.aborted) enterRememberedSession(saved, signal);
+        if (saved && !signal.aborted) enterRememberedSession(saved, signal);
       }).catch(() => {
         if (cancellation.current === controller) cancellation.current = undefined;
       }).finally(() => {

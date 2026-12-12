@@ -31,7 +31,10 @@ published. See the [release guide](releasing.md#changelog-and-release-notes).
   the Rust-embedded pages; `/admin/api/*` and its Basic auth are unchanged
   and proxied) and a normal-browser user interface for DASS-account
   sign-in, publisher-approved watching, and capability-gated screen
-  sharing. No STUN/TURN server is configured anywhere: browser peers use
+  sharing. The UI is served on the normal server port (Rust relays page
+  and asset requests internally to loopback `dass-web`; no separate web
+  port is published), and `docker compose logs backend` now includes
+  per-request `[dass-web]` access lines. No STUN/TURN server is configured anywhere: browser peers use
   an empty ICE server list, mDNS-hidden candidates are stripped to
   candidate-less offers, and the backend learns endpoints
   peer-reflexively in LAN auto-admission and public modes (static

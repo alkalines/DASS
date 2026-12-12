@@ -28,6 +28,14 @@ describe("browser safety source invariants", () => {
     expect(combined).not.toContain("document.cookie");
   });
 
+  test("request logging records method/path/status only, never headers or query", () => {
+    const server = readSource("server.ts");
+    expect(server).toContain("[dass-web] ");
+    expect(server).toContain("logRequest");
+    expect(server).not.toContain("request.headers");
+    expect(server).not.toContain("search");
+  });
+
   test("the room survives reloads via the link, and pending watches say so", () => {
     const index = readSource("routes/index.tsx");
     expect(index).toContain("validateSearch");

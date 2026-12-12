@@ -60,7 +60,8 @@ contract. Facts from the current tree this design builds on:
   signaling protocol, with the plugin's approval/E2EE/fail-closed semantics,
   not as a parallel simplified protocol.
 - A single non-root, read-only `backend` container with both executables.
-  Publish the UI on host loopback port 3000 independently of Rust's ports.
+  Publish only the Rust server port; the UI is relayed internally to
+  loopback `dass-web` (Decision 9).
 
 **Non-Goals:**
 
@@ -219,8 +220,9 @@ pagehide, safe repeated teardown, never `getUserMedia` microphone.
 Migration is sequenced inside the change: (a) web app reaches parity with
 the embedded panel route-by-route (users, rooms read-only, streams,
 sessions, logs, settings, administrators incl. setup gate, version/update
-notice) using the proxied API; (b) the web listener on port 3000 becomes the
-documented way to reach `/admin`; (c) only then are
+notice) using the proxied API; (b) the web interface on the normal server
+port (relayed internally per Decision 9) becomes the documented way to
+reach `/admin`; (c) only then are
 `crates/backend/src/admin/{index.html,app.js,style.css,updates.js}` and
 their routes in `admin.rs` removed, with Rust tests updated (route-gone
 assertions, API/auth tests unchanged in intent) and the stale admin-panel
@@ -300,6 +302,31 @@ Decision:
   candidate); the plugin client is untouched (its literal-candidate
   offers behave exactly as before).
 
+### 9. Single published port: Rust relays UI requests to loopback dass-web
+
+Added after initial implementation. Publishing a second host port for the
+UI (loopback 3000) forced operators and LAN users to learn two origins
+for one server, and browser origins for signaling differed from the page
+origin. The shipped container now publishes only the Rust server port.
+Defined Rust routes keep precedence and are never relayed (`/v1/*`
+including the signaling upgrade, `/health/*`, `/v1/capabilities`,
+`/admin/api/*`, `/web/api/session`); axum's fallback relays remaining
+GET/HEAD requests (pages, assets, dass-web's `/api/*`) to `dass-web` on
+container loopback (`DASS_WEB_UPSTREAM_ADDR`) with bounded header/body/
+response sizes (64 KiB headers, 64 KiB request, 4 MiB response — shipped
+assets are ≤0.5 MiB), hop-by-hop headers and `set-cookie` stripped, and
+`authorization`/`cookie` never forwarded across the hop. A missing
+upstream configuration keeps the previous discovery-only 404 fallback; a
+down upstream fails closed with 502 while Rust signaling/media continue.
+This supersedes the port-3000 publication in Decisions 1–2 and the
+migration step below for the compose deployment only: running `dass-web`
+standalone (dev server, direct binary) is unchanged. No new Rust
+dependency was added; the relay is a bounded HTTP/1.1 exchange over one
+loopback TCP connection per UI request. `dass-web` additionally logs
+each request (method, pathname, status, duration — never query, headers
+or bodies) to stdout, which the container entrypoint inherits into
+`docker logs` alongside Rust tracing.
+
 ## Risks / Trade-offs
 
 - [`bun build --compile` cannot faithfully embed Nitro's output (public
@@ -349,13 +376,14 @@ Decision:
 ## Migration Plan
 
 1. Land `apps/web` + Nitro proxy + spike outcome (compiled binary or
-   `.output`-under-Bun fallback) in the `backend` container, publishing the
-   UI on host loopback and using container loopback upstream, with the embedded
-   Rust panel still serving — operators can trial the new UI at the web
-   origin while `/admin` on the Rust origin keeps working.
+   `.output`-under-Bun fallback) in the `backend` container. As shipped
+   (Decision 9), only the Rust server port is published and Rust relays UI
+   requests to loopback `dass-web`, with the embedded Rust panel still
+   serving during the trial — operators could trial the new UI while
+   `/admin` on the Rust origin kept working.
 2. Reach admin parity + browser watch/share acceptance on the trial
    deployment; record browser/OS/revision results in docs.
-3. Cut over docs so `/admin` on the web origin is the documented panel;
+3. Cut over docs so `/admin` on the server origin is the documented panel;
    remove the embedded Rust assets/routes and update Rust + panel tests.
 4. Update `AGENTS.md` and `openspec/config.yaml` context to the narrowed
    rule (Rust = sole backend/control plane; Bun binary = UI presentation

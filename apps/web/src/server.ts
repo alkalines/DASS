@@ -46,8 +46,30 @@ function embeddedAsset(request: Request): Response | undefined {
   return new Response(request.method === "HEAD" ? null : embedded, { headers });
 }
 
+// Per-request access log on stdout, so it lands in the container log
+// (`docker logs`) next to the Rust backend's tracing output. Only the
+// method, pathname, status and duration are recorded — never the query
+// string, headers, cookies or bodies.
+function logRequest(request: Request, status: number, startedAt: number): void {
+  let pathname = "/";
+  try {
+    pathname = new URL(request.url).pathname;
+  } catch {
+    // Keep the placeholder path; the line still records method/status.
+  }
+  console.log(`[dass-web] ${request.method} ${pathname} ${status} ${Math.round(performance.now() - startedAt)}ms`);
+}
+
 export default createServerEntry({
-  fetch(request, options) {
-    return embeddedAsset(request) ?? startHandler(request, options);
+  async fetch(request, options) {
+    const startedAt = performance.now();
+    try {
+      const response = await (embeddedAsset(request) ?? startHandler(request, options));
+      logRequest(request, response.status, startedAt);
+      return response;
+    } catch (error) {
+      logRequest(request, 500, startedAt);
+      throw error;
+    }
   },
 });

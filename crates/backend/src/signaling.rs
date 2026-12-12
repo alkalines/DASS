@@ -1559,18 +1559,36 @@ async fn upgrade(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     if !exact_origin(&headers, &state.web_origins) {
-        tracing::warn!(code = "origin", "signaling upgrade rejected");
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if uri.query().is_some()
-        || headers.contains_key(header::AUTHORIZATION)
-        || headers.contains_key(header::COOKIE)
-    {
+        // The rejected Origin is logged (never credentials) so an operator
+        // can see which exact origin to allow in DASS_WEB_ORIGINS.
         tracing::warn!(
-            code = "unexpected_auth_or_query",
+            code = "origin",
+            origin = %headers
+                .get(header::ORIGIN)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default(),
             "signaling upgrade rejected"
         );
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if uri.query().is_some() {
+        tracing::warn!(code = "unexpected_query", "signaling upgrade rejected");
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    // Ambient Authorization/Cookie headers are ignored, never consulted:
+    // browsers may attach cached Basic credentials for this origin (the
+    // admin API is same-origin now) or unrelated Path=/ cookies from a
+    // reverse proxy. Authentication happens in-band after the upgrade, so
+    // their presence grants nothing; only their presence is logged.
+    let has_authorization = headers.contains_key(header::AUTHORIZATION);
+    let has_cookie = headers.contains_key(header::COOKIE);
+    if has_authorization || has_cookie {
+        tracing::warn!(
+            code = "upgrade_auth_headers_ignored",
+            has_authorization,
+            has_cookie,
+            "signaling upgrade with ambient auth headers"
+        );
     }
     let Ok(upgrade) = upgrade else {
         tracing::warn!(code = "invalid_upgrade", "signaling upgrade rejected");
@@ -3498,6 +3516,7 @@ mod network_tests {
         let address = tcp.local_addr().unwrap();
         let config = Config {
             listen_addr: address,
+            web_ui_upstream: None,
             limits: ControlLimits {
                 max_concurrent_requests: 128,
                 max_control_message_bytes: MAX_MESSAGE_BYTES,

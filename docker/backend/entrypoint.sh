@@ -33,7 +33,11 @@ trap 'stop_children; exit 0' TERM INT
 backend_pid=$!
 
 # Pass only presentation settings to the web process, not the Rust bootstrap environment.
-/usr/bin/env -i HOST=0.0.0.0 PORT=3000 \
+# dass-web listens on container loopback only: the Rust listener on the
+# normal server port relays UI requests to it (DASS_WEB_UPSTREAM_ADDR), so
+# no separate web port is published. Its stdout/stderr stay inherited, so
+# startup and per-request logs appear in `docker logs`.
+/usr/bin/env -i HOST=127.0.0.1 PORT=3000 \
     DASS_BACKEND_URL="${DASS_BACKEND_URL:-${DASS_WEB_DEFAULT_BACKEND_URL:-$backend_url}}" \
     DASS_BACKEND_TLS_CA_FILE="${DASS_BACKEND_TLS_CA_FILE:-${DASS_WEB_DEFAULT_TLS_CA_FILE:-}}" \
     DASS_BACKEND_TLS_SERVER_NAME="${DASS_BACKEND_TLS_SERVER_NAME:-${DASS_WEB_DEFAULT_TLS_SERVER_NAME:-}}" \

@@ -48,16 +48,21 @@ services:
       DASS_MAX_PACKETS_PER_SECOND: "${DASS_MAX_PACKETS_PER_SECOND:-2000}"
       DASS_MAX_INGRESS_BYTES_PER_SECOND: "${DASS_MAX_INGRESS_BYTES_PER_SECOND:-2000000}"
       DASS_MAX_EGRESS_BYTES_PER_SECOND: "${DASS_MAX_EGRESS_BYTES_PER_SECOND:-4000000}"
-      # Exact browser Origin(s) allowed on the signaling WebSocket upgrade
-      # besides https://discord.com (the plugin). Set this to the web UI's
-      # HTTPS origin for LAN/public access; otherwise allow both local names.
-      # Comma-separated, origins only.
-      DASS_WEB_ORIGINS: "${DASS_WEB_ORIGINS:-http://127.0.0.1:${DASS_WEB_PORT:-3000},http://localhost:${DASS_WEB_PORT:-3000}}"
+      # The web UI is served by Rust on this same server port: unmatched
+      # page/asset requests relay internally to dass-web on container
+      # loopback, so no separate web port is published.
+      DASS_WEB_UPSTREAM_ADDR: "127.0.0.1:3000"
+      # DASS_WEB_ORIGINS is intentionally NOT set here: a compose
+      # `environment:` default would shadow the value in
+      # .secrets/backend.env (env_file). Set exact browser Origin(s) for
+      # the signaling WebSocket upgrade there instead (e.g.
+      # DASS_WEB_ORIGINS=https://192.168.1.10:8080); Rust defaults to the
+      # loopback 8080 origins when it is unset.
     ports:
       # Never change DASS_BIND_IP from loopback while insecure mode is enabled.
+      # This one port serves the Rust API/signaling and, via the internal
+      # relay above, the whole web interface.
       - "${DASS_BIND_IP:-127.0.0.1}:8080:8080/tcp"
-      # The web listener always stays on host loopback, even with LAN signaling.
-      - "127.0.0.1:${DASS_WEB_PORT:-3000}:3000/tcp"
       # The default shared pair. If FIRST_PORT changes, adjust these mappings
       # to that port and FIRST_PORT + 1; Compose cannot evaluate arithmetic.
       - "${DASS_BIND_IP:-127.0.0.1}:50000:50000/udp"

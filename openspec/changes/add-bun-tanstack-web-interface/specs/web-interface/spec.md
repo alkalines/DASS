@@ -108,29 +108,42 @@ The compiled web binary SHALL be a presentation server only: it SHALL NOT
 store accounts or password hashes, terminate or relay the `/v1/ws`
 signaling protocol, accept publish/subscribe requests, or carry media
 packets. The sole backend traffic it originates is the administrator HTTP
-proxy hop (and read-only discovery). Rust remains the only authority for
-authentication, signaling, admission, and media.
+proxy hop (and read-only discovery) for deployments that reach it
+directly. Rust remains the only authority for authentication, signaling,
+admission, and media. In the shipped container deployment Rust relays
+unmatched page/asset requests to `dass-web` over container loopback;
+`/admin/api/*` and `/web/api/session` are Rust routes and never take
+that hop, and no credentials cross it.
 
 #### Scenario: Signaling is connected directly to the Rust backend
 
 - **WHEN** the browser user interface opens its signaling connection
 - **THEN** it connects to the Rust backend's WSS endpoint directly, and stopping or removing `dass-web` does not change backend signaling or media behavior for plugin clients
 
+#### Scenario: UI requests relay internally; credentials do not
+
+- **WHEN** a browser requests a page or asset from the Rust listener in the shipped container deployment
+- **THEN** Rust relays that GET/HEAD request to the loopback `dass-web` process, stripping `Authorization` and cookie headers, with bounded request/response sizes, and returns the presentation unchanged
+
 ### Requirement: Web deployment is bounded and fails closed
 
 In the shipped compose deployment `dass-web` and `dass-backend` SHALL run as
 separate processes in one non-root, read-only container without added Linux
-capabilities. The web port SHALL be published only on host loopback, and
-the proxy SHALL default to container loopback. Browser access outside local
+capabilities. Only the Rust server port SHALL be published (under the
+existing backend bind rules); the `dass-web` listener SHALL bind container
+loopback only and SHALL NOT be published, and Rust SHALL relay unmatched
+UI requests to it as the internal upstream. Browser access outside local
 development SHALL require HTTPS/WSS. Admin pages SHALL have strict CSP and
-framing headers; admin API responses SHALL retain `no-store`.
+framing headers; admin API responses SHALL retain `no-store`. The web
+process SHALL write per-request access logs (method, pathname, status,
+duration only) to the container log.
 
-#### Scenario: The backend container serves the loopback web interface
+#### Scenario: The backend container serves the web interface on the server port
 
 - **WHEN** the shipped compose stack is started on a fresh host
-- **THEN** the `backend` container runs both executables, serves the UI on host loopback port 3000 by default, and leaves the Rust backend's own publication rules unchanged
+- **THEN** hosts reach the UI, the Rust API and signaling on the one published server port, with no separate web port published, and the Rust backend's own publication rules are unchanged
 
 #### Scenario: Web process exits
 
 - **WHEN** `dass-web` exits while `dass-backend` is still running
-- **THEN** Rust continues serving signaling and media in the existing container
+- **THEN** Rust continues serving signaling and media in the existing container, and UI page requests fail closed with a relay-unavailable response instead of exposing the internal listener

@@ -91,7 +91,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(error) => return Err(error.into()),
             }
         }
-        _ => Vec::new(),
+        // Unset: the shipped deployment serves the UI on this same port,
+        // so loopback page origins work out of the box. Compose does not
+        // set this variable (its default would shadow .secrets/backend.env);
+        // operators set exact origins in backend.env for LAN/HTTPS access.
+        _ => vec![
+            "http://127.0.0.1:8080".to_string(),
+            "http://localhost:8080".to_string(),
+        ],
     };
     let state = SignalingState::new(receiver)
         .with_transport(transport)

@@ -207,12 +207,20 @@ Compose runs one non-root, read-only, capability-free `backend` container
 with two executables:
 
 - `dass-backend` serves `/health/*`, `/v1/capabilities`, `/v1/ws`
-  (signaling), and `/admin/api/*` on `8080`, plus the UDP media pair.
-- `dass-web` serves the browser and administrator pages on `3000`. Compose
-  publishes this listener on host loopback, independently of `DASS_BIND_IP`.
-  The web process forwards `/admin/api/*` and fetches discovery over
-  container loopback. Rust authenticates all admin requests; the web tier
-  stores and logs no credentials.
+  (signaling), `/admin/api/*` and `/web/api/session` on `8080`, plus the
+  UDP media pair.
+- `dass-web` serves the browser and administrator pages on container
+  loopback `127.0.0.1:3000`, which Compose does **not** publish. Only the
+  Rust server port is published: Rust relays unmatched GET/HEAD page and
+  asset requests internally to `dass-web` (`DASS_WEB_UPSTREAM_ADDR`), so
+  the UI, admin API and signaling share the one server origin and port.
+  The relay strips `Authorization`/cookie headers, bounds every read
+  (64 KiB headers/request, 4 MiB response), and fails closed with `502`
+  if the web process is down while Rust signaling/media keep serving.
+  When `dass-web` is reached directly (standalone dev/binary runs) it
+  still forwards `/admin/api/*` and fetches discovery over its configured
+  backend address. Rust authenticates all admin requests; the web tier
+  stores no credentials and logs none.
 
 ```sh
 docker compose up -d --build --remove-orphans backend
@@ -222,8 +230,12 @@ docker compose logs backend
 `--remove-orphans` removes the old `web` container when upgrading from the
 two-service layout. The SQLite volume is retained.
 
-With `DASS_INSECURE_LOCAL_DEV=true`, open `http://127.0.0.1:3000` or
-`http://localhost:3000` on the Docker host. The web binary defaults to
+With `DASS_INSECURE_LOCAL_DEV=true`, open the normal server port —
+`http://127.0.0.1:8080` or `http://localhost:8080` on the Docker host
+(the same port as the Rust API; there is no separate web port anymore).
+`docker compose logs backend` shows both processes: Rust tracing lines
+and `[dass-web]` per-request lines (method, pathname, status, duration
+only — never query strings, headers or bodies). The web binary defaults to
 `http://127.0.0.1:8080` upstream. In TLS mode it defaults to
 `https://127.0.0.1:8080`. When the certificate covers a LAN IP or DNS name
 instead of `127.0.0.1`, set that name in `.env` or `.secrets/backend.env`
@@ -245,11 +257,17 @@ cannot be read returns `503`.
 Browser signaling connects **directly to Rust** (`DASS_SIGNALING_URL`), never
 through `dass-web`. The Rust WS upgrade accepts the exact
 `https://discord.com` origin (plugin) plus the exact origins configured in
-`DASS_WEB_ORIGINS` in `.env` (by default both loopback web origins with the
-published web port). For LAN access outside insecure local development,
-serve the UI through an HTTPS reverse proxy to host loopback port `3000`
-and set `DASS_WEB_ORIGINS` to the exact HTTPS origin. The browser still
-connects directly to Rust over WSS.
+`DASS_WEB_ORIGINS` in `.secrets/backend.env` (when unset, Rust defaults to
+both loopback origins on the server port). Set it to the exact page origin
+as shown in the browser address bar — scheme, host/IP and port, no path
+or trailing slash (for example `https://192.168.1.10:8080`) — and verify
+with `docker compose exec backend printenv DASS_WEB_ORIGINS`. A rejected
+upgrade logs `signaling upgrade rejected` with `code="origin"` (and the
+rejected origin value) in `docker compose logs backend`. For LAN access
+outside insecure local development, serve the server port itself through
+your HTTPS reverse proxy (it terminates at Rust, which relays the UI
+internally) and set `DASS_WEB_ORIGINS` to the exact HTTPS origin. The
+browser still connects directly to Rust over WSS.
 
 Build the binary without Docker (client tooling may run on the host), from
 the repository root:
@@ -358,10 +376,10 @@ new account-mode databases also provide the mandatory administrator setup page.
 | `DASS_MAX_PACKETS_PER_SECOND` | 2000 | 1–20000 UDP datagrams per media session |
 | `DASS_MAX_INGRESS_BYTES_PER_SECOND` | 2000000 | Media bytes per session per second |
 | `DASS_MAX_EGRESS_BYTES_PER_SECOND` | 4000000 | Forwarded bytes per session per second |
-| `DASS_WEB_ORIGINS` | unset | Comma-separated exact browser origins allowed on the `/v1/ws` upgrade besides `https://discord.com` (the `dass-web` UI origin); invalid values fail startup |
+| `DASS_WEB_ORIGINS` | unset (= loopback `8080` origins in Rust) | Set in `.secrets/backend.env` (not compose `environment:`, whose default would shadow `env_file`): comma-separated exact browser origins allowed on the `/v1/ws` upgrade besides `https://discord.com`; invalid values fail startup |
 | `DASS_BACKEND_URL` | unset | `dass-web` only: internal Rust backend base URL for the admin proxy/discovery; missing = admin fails closed |
 | `DASS_SIGNALING_URL` | unset | `dass-web` only: public signaling URL handed to browsers (e.g. `wss://host/v1/ws`); read at request time, never baked into the bundle |
-| `DASS_WEB_PORT` | 3000 | Compose host loopback port for the web listener in `backend` |
+| `DASS_WEB_UPSTREAM_ADDR` | unset (`127.0.0.1:3000` in compose) | Rust only: container-internal `dass-web` address for the UI relay fallback; unset keeps the discovery-only 404 fallback. The web listener is never published on the host |
 
 The handler limit is **not** a bound on open TCP sockets, a rate limiter or a
 future RTC peer limit. The listener has its own connection admission bound,

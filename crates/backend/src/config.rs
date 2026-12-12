@@ -36,6 +36,10 @@ impl Default for ResourceLimits {
 #[derive(Clone)]
 pub struct Config {
     pub listen_addr: SocketAddr,
+    /// Container-internal dass-web address for the UI relay fallback
+    /// (`DASS_WEB_UPSTREAM_ADDR`). `None` keeps the discovery-only 404
+    /// fallback; the shipped compose deployment sets it to loopback.
+    pub web_ui_upstream: Option<SocketAddr>,
     pub limits: ControlLimits,
     pub resources: ResourceLimits,
     pub transport_mode: TransportMode,
@@ -50,6 +54,7 @@ impl fmt::Debug for Config {
         formatter
             .debug_struct("Config")
             .field("listen_addr", &self.listen_addr)
+            .field("web_ui_upstream", &self.web_ui_upstream)
             .field("limits", &self.limits)
             .field("resources", &self.resources)
             .field("transport_mode", &self.transport_mode)
@@ -121,6 +126,10 @@ impl Config {
             .unwrap_or_else(|| "127.0.0.1:8080".into())
             .parse()
             .map_err(|_| "DASS_LISTEN_ADDR must be an IP address and port")?;
+        let web_ui_upstream = lookup("DASS_WEB_UPSTREAM_ADDR")
+            .map(|value| value.trim().parse::<SocketAddr>())
+            .transpose()
+            .map_err(|_| "DASS_WEB_UPSTREAM_ADDR must be an IP address and port")?;
         // Unspecified container binds are allowed only behind loopback host publication.
         if insecure && !listen_addr.ip().is_loopback() && !listen_addr.ip().is_unspecified() {
             return Err("plaintext development requires a loopback or isolated container bind");
@@ -161,6 +170,7 @@ impl Config {
 
         Ok(Self {
             listen_addr,
+            web_ui_upstream,
             limits: ControlLimits {
                 max_concurrent_requests: bounded_integer(
                     lookup("DASS_MAX_CONCURRENT_REQUESTS"),
@@ -238,6 +248,26 @@ mod tests {
         assert!(config.listen_addr.ip().is_loopback());
         assert_eq!(config.limits.max_concurrent_requests, 128);
         assert_eq!(config.limits.max_control_message_bytes, 16_384);
+        assert_eq!(config.web_ui_upstream, None);
+    }
+
+    #[test]
+    fn web_ui_upstream_parses_or_fails_closed() {
+        let config = config_with(&[
+            ("DASS_INSECURE_LOCAL_DEV", "true"),
+            ("DASS_WEB_UPSTREAM_ADDR", "127.0.0.1:3000"),
+        ])
+        .unwrap();
+        assert_eq!(
+            config.web_ui_upstream,
+            Some("127.0.0.1:3000".parse().unwrap())
+        );
+        let error = config_with(&[
+            ("DASS_INSECURE_LOCAL_DEV", "true"),
+            ("DASS_WEB_UPSTREAM_ADDR", "secret.invalid"),
+        ])
+        .unwrap_err();
+        assert!(!error.contains("secret.invalid"));
     }
 
     #[test]

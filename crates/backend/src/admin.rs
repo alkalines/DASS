@@ -235,6 +235,8 @@ async fn remember_login(
     }
     if !valid_identifier(&login.username) || login.password.is_empty() || login.password.len() > 512
     {
+        // Fixed reason only: never log the username or any credential.
+        tracing::warn!(code = "web_session_login_failed", reason = "invalid_shape");
         return web_response(StatusCode::UNAUTHORIZED, None);
     }
     if let Err(status) = admit_admin_verification(&state) {
@@ -251,9 +253,14 @@ async fn remember_login(
         let _access = access;
         let database = Database::existing(state.path)?;
         let Some((hash, is_admin, setup)) = database.web_account(&login.username)? else {
+            tracing::warn!(code = "web_session_login_failed", reason = "no_account");
             return Ok(web_response(StatusCode::UNAUTHORIZED, None));
         };
         if !password_matches(&login.password, &hash)? {
+            tracing::warn!(
+                code = "web_session_login_failed",
+                reason = "password_mismatch"
+            );
             return Ok(web_response(StatusCode::UNAUTHORIZED, None));
         }
         if setup {
@@ -287,8 +294,14 @@ async fn resume_login(State(state): State<AdminState>, headers: HeaderMap) -> Re
     if !web_request_allowed(&headers) {
         return web_response(StatusCode::FORBIDDEN, None);
     }
+    // No cookie at all is the ordinary signed-out page load, not a failed
+    // authentication; answer 204 so browsers do not log a spurious 401.
+    // A present-but-invalid cookie still 401s (and is cleared) below.
+    if headers.get(header::COOKIE).is_none() {
+        return web_response(StatusCode::NO_CONTENT, None);
+    }
     let Some(cookie) = session_cookie(&headers) else {
-        return web_response(StatusCode::UNAUTHORIZED, None);
+        return web_response(StatusCode::UNAUTHORIZED, Some(("", 0)));
     };
     let Some((grant, token)) = state.signaling.web_sessions.resume(cookie) else {
         return web_response(StatusCode::UNAUTHORIZED, Some(("", 0)));
@@ -1615,6 +1628,36 @@ mod tests {
         );
         assert_eq!(
             app.oneshot(request_admin()).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn resume_without_cookie_is_signed_out_not_unauthorized() {
+        let (_directory, state, _receiver) = fixture();
+        let app = router(state);
+        let signed_out = axum::http::Request::builder()
+            .uri("/web/api/session")
+            .method("PUT")
+            .header("x-dass-web", "1")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(signed_out).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let bogus_cookie = axum::http::Request::builder()
+            .uri("/web/api/session")
+            .method("PUT")
+            .header("x-dass-web", "1")
+            .header(
+                header::COOKIE,
+                "__Secure-dass-session=0000000000000000000000000000000000000000000000000000000000000000",
+            )
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.oneshot(bogus_cookie).await.unwrap().status(),
             StatusCode::UNAUTHORIZED
         );
     }

@@ -133,9 +133,10 @@ docker compose up -d --build backend
 ```
 
 Start the container with `docker compose up -d backend`, then open
-`https://YOUR_WEB_SERVER/admin/users` on the **web** origin (or
-`http://127.0.0.1:3000/admin/users` only for isolated local development with
-the default compose ports). Enter your DASS username and password in the
+`https://YOUR_WEB_SERVER/admin/users` on the server origin (or
+`http://127.0.0.1:8080/admin/users` only for isolated local development with
+the default compose ports; the UI shares the one server port and is
+relayed internally to `dass-web`). Enter your DASS username and password in the
 web sign-in form. The sidebar shows the Administration group only after
 Rust verifies the account's administrator role. The web app keeps the
 password in memory only. If you opt to stay signed in, Rust uses a revocable

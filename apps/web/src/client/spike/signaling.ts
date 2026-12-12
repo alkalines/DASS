@@ -67,7 +67,7 @@ export function isAuthenticationRejected(error: unknown): boolean {
 /** One plain sentence per failure code. The bracketed code stays in messages for support. */
 const FAILURE_REASONS: Record<string, string> = {
     closed: "The DASS connection was closed.",
-    socket: "The connection to the DASS backend dropped (network change, sleep or backend restart).",
+    socket: "The browser could not complete the secure WebSocket handshake to the signaling endpoint. Check that the signaling URL is a reachable wss:// address with a certificate this browser trusts (an HTTPS page cannot use ws://), that this page's exact origin is allowed by the server (DASS_WEB_ORIGINS), and the backend log for 'signaling upgrade rejected'.",
     protocol: "The DASS backend sent an unexpected message; the plugin and backend versions may differ.",
     timeout: "The DASS backend did not answer in time.",
     expired: "The DASS session reached its maximum lifetime.",

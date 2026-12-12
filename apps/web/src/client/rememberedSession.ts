@@ -29,8 +29,10 @@ export async function rememberAccount(username: string, password: string, signal
   return response.json();
 }
 
-export async function restoreAccount(signal: AbortSignal): Promise<RememberedAccount> {
+export async function restoreAccount(signal: AbortSignal): Promise<RememberedAccount | undefined> {
   const response = await requestSession("PUT", signal);
+  // 204: no remembered-session cookie — the ordinary signed-out page load.
+  if (response.status === 204) return undefined;
   return response.json();
 }
 

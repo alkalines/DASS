@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod rtc;
 pub mod signaling;
 pub mod transport;
+pub mod web_proxy;
 mod web_session;
 
 use axum::{
@@ -47,6 +48,7 @@ pub fn app_with_control_panel(
     };
     let timeout = config.request_timeout;
     let maximum_message_bytes = config.limits.max_control_message_bytes;
+    let web_ui_upstream = config.web_ui_upstream;
     let discovery = DiscoveryState {
         config,
         control_plane_available: signaling.is_some(),
@@ -55,7 +57,17 @@ pub fn app_with_control_panel(
         .route("/health/live", get(|| async { StatusCode::NO_CONTENT }))
         .route("/health/ready", get(not_ready))
         .route("/v1/capabilities", get(capabilities))
-        .fallback(|| async { StatusCode::NOT_FOUND })
+        // Fallback only: defined Rust routes (signaling, health,
+        // capabilities, admin API, web session) keep precedence after the
+        // merges below. Unmatched GET/HEAD page and asset requests relay
+        // to the internal dass-web process when one is configured; the
+        // discovery-only 404 remains when it is not.
+        .fallback(move |request: Request| async move {
+            match web_ui_upstream {
+                Some(upstream) => web_proxy::handle_web_ui(upstream, request).await,
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        })
         .with_state(discovery);
     let router = match signaling {
         Some(state) => router.merge(signaling::router(state, maximum_message_bytes)),
@@ -159,6 +171,7 @@ mod tests {
     fn test_app() -> Router {
         app(Config {
             listen_addr: "127.0.0.1:8080".parse().unwrap(),
+            web_ui_upstream: None,
             limits: ControlLimits {
                 max_concurrent_requests: 128,
                 max_control_message_bytes: 16_384,
