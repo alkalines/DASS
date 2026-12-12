@@ -1,4 +1,4 @@
-# Spec Delta
+# web-interface Specification
 
 ## Purpose
 
@@ -8,7 +8,7 @@ interface, reaches parity with the removed Rust-embedded panel, and proxies
 administrator API calls to the Rust backend without owning authentication,
 accounts, signaling, or media.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: One Bun-compiled binary serves the whole web interface
 
@@ -45,7 +45,7 @@ for initial password setup and redirect to Users after setup.
 #### Scenario: Administrator stops a stream without watching it
 
 - **WHEN** an administrator stops a live stream or disconnects a session
-- **THEN** the stream/session ends through the backend and the interface shows status only — no media, frames, or thumbnails are exposed to the administrator
+- **THEN** the stream/session ends through the backend and the administrative response exposes status only, never media, frames or thumbnails
 
 ### Requirement: Administrator authentication stays in the Rust backend
 
@@ -89,6 +89,32 @@ only see the setup page until the password is changed.
 - **WHEN** Rust accepts the administrator credential and no password setup is required
 - **THEN** the sidebar includes the Administration group and any admin data is still fetched through Rust's permission-checked API
 
+### Requirement: One responsive room persists across internal navigation
+
+The signed-in interface SHALL use a consistent flat dark layout across the
+sidebar, stream room and admin pages. One room stage SHALL combine live
+publisher choices, watched streams, local preview and call controls.
+Internal navigation SHALL preserve the room, active media sessions,
+pending approvals and per-player mute state without repeating capture or
+requesting new approvals. Administrative privileges SHALL NOT grant access
+to media in the call bar.
+
+#### Scenario: A user opens the room on a phone
+
+- **WHEN** the viewport cannot fit multiple tiles side by side
+- **THEN** tiles stack, navigation collapses and touch controls remain reachable without horizontal page scrolling
+
+#### Scenario: An administrator navigates while watching and sharing
+
+- **WHEN** an administrator with approved watches and a local share moves between DASS admin pages
+- **THEN** a compact call bar keeps those watches available and offers return, stop sharing and leave controls
+- **AND** returning restores the same streams and mute settings without restarting the share
+
+#### Scenario: An administrator has no call
+
+- **WHEN** an administrator opens an admin page without joining a room
+- **THEN** no call bar or administrator-sourced media appears
+
 ### Requirement: The Rust backend no longer serves the embedded admin pages
 
 After parity, the Rust backend SHALL NOT serve administrator HTML or assets
@@ -104,16 +130,12 @@ response shapes SHALL remain unchanged — only the presentation layer moves.
 
 ### Requirement: The web server owns no accounts, signaling, or media
 
-The compiled web binary SHALL be a presentation server only: it SHALL NOT
-store accounts or password hashes, terminate or relay the `/v1/ws`
-signaling protocol, accept publish/subscribe requests, or carry media
-packets. The sole backend traffic it originates is the administrator HTTP
-proxy hop (and read-only discovery) for deployments that reach it
-directly. Rust remains the only authority for authentication, signaling,
-admission, and media. In the shipped container deployment Rust relays
-unmatched page/asset requests to `dass-web` over container loopback;
-`/admin/api/*` and `/web/api/session` are Rust routes and never take
-that hop, and no credentials cross it.
+Rust SHALL own authentication, signaling, admission and media. The web
+binary SHALL NOT store accounts or password hashes, handle `/v1/ws`,
+accept publish/subscribe requests or carry media. Its backend calls SHALL
+be limited to read-only discovery and direct-deployment admin proxying.
+In the shipped container Rust handles `/admin/api/*` and `/web/api/session`
+directly and relays only unmatched UI requests without credentials.
 
 #### Scenario: Signaling is connected directly to the Rust backend
 
@@ -127,16 +149,13 @@ that hop, and no credentials cross it.
 
 ### Requirement: Web deployment is bounded and fails closed
 
-In the shipped compose deployment `dass-web` and `dass-backend` SHALL run as
-separate processes in one non-root, read-only container without added Linux
-capabilities. Only the Rust server port SHALL be published (under the
-existing backend bind rules); the `dass-web` listener SHALL bind container
-loopback only and SHALL NOT be published, and Rust SHALL relay unmatched
-UI requests to it as the internal upstream. Browser access outside local
-development SHALL require HTTPS/WSS. Admin pages SHALL have strict CSP and
-framing headers; admin API responses SHALL retain `no-store`. The web
-process SHALL write per-request access logs (method, pathname, status,
-duration only) to the container log.
+Both processes SHALL run in one non-root, read-only container with no
+added Linux capabilities. Only Rust's port SHALL be published under its
+existing bind rules. Rust SHALL relay unmatched UI requests to loopback-only
+`dass-web`. Non-development access SHALL require HTTPS/WSS. Admin pages
+SHALL enforce strict CSP and framing headers; admin APIs SHALL use
+`no-store`. Web access logs SHALL contain only method, pathname, status
+and duration per request in the container log.
 
 #### Scenario: The backend container serves the web interface on the server port
 

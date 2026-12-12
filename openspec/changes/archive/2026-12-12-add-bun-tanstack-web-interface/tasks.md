@@ -28,7 +28,7 @@
 
 ## 5. Browser user interface: watch and share
 
-- [x] 5.1 Build the user section: sign-in form (DASS credentials only, memory-only password handling, no web-storage writes), room directory of live publishers (display name from protocol metadata), watch view, and share view, with visible capture/state messaging. Verify: component tests assert the password never reaches `localStorage`/`sessionStorage`/ cookies, and a fake-socket flow reaches the directory after sign-in.
+- [x] 5.1 Build DASS sign-in with memory-only password handling and one room stage for live publishers, watching and sharing. Verify: password storage checks and a fake-socket directory flow pass.
 - [x] 5.2 Implement watching: `RTCPeerConnection` offer/answer/ICE over signaling after approval, track rendering, stop/leave cleanup on deny/expiry/publisher-close, and bounded reconnect for the signaling session (not silent re-subscription without approval). Verify: fake-RTC tests cover approval→render and each refusal path; manual check against a plugin publisher is deferred to task 7.2, not claimed here.
 - [x] 5.3 Implement sharing: explicit Share action → `getDisplayMedia` (secure context + user gesture + browser picker), optional display/tab audio only when offered and chosen, publish with publisher identity, viewer-request display for the browser publisher's own viewers, and full track/session teardown on stop, source-end, sign-out, and page unload. Verify: tests cover the no-microphone rule (no `getUserMedia` call), stop/source-end teardown, and repeated-stop safety with stubbed media devices.
 - [x] 5.4 Implement capability gating: feature-detect `getDisplayMedia`/secure-context/WebRTC; where unsupported show watch-only with an explicit "screen sharing is not supported in this browser" message and never fake a capture path. Verify: tests with stubbed absent APIs show Share disabled with the message while directory/watch remain available, and the insecure-context case refuses media features with an explanation.
@@ -67,6 +67,15 @@
 - [x] 9.4 Update deployment docs and instructions for the single-port shape (`docs/backend.md`, `docs/control-panel.md`, `README.md`, `AGENTS.md`, `openspec/config.yaml` context, changelog): one origin/port, internal relay, loopback-only web listener, signaling origins, and where web logs appear. Verify: `grep -rn "127.0.0.1:3000\\|localhost:3000\\|DASS_WEB_PORT" README.md docs/backend.md docs/control-panel.md AGENTS.md compose.yaml docker` returns no current instruction to use a separate web port (historical/research notes excluded).
 
 - [ ] 9.5 Allow ambient Authorization/Cookie headers on the signaling upgrade (ignored, presence logged; query still rejected) so browsers/proxies attaching cached Basic credentials or unrelated cookies do not break the handshake, and log fixed reason codes for `/web/api/session` login failures. Verify: Docker locked tests pass; a browser sign-in over HTTPS reaches `authenticated` without `unexpected_auth_or_query` rejections.
+
+## 10. Persistent stream room
+
+- [x] 10.1 Unify the sidebar, room and admin pages in a flat dark layout. Check the responsive stage, collapsed navigation and compact call controls in desktop and phone-width Chromium viewports.
+- [x] 10.2 Keep independent watches and a local share mounted across internal navigation. With simulated media, verify two watches, one muted, and one capture retain their stream identities through Rooms, Streams and return. Confirm Leave clears all three.
+- [x] 10.3 Derive display audio from the picker result and show the capture mode. Verify audio and video-only leases in tests and exercise both modes with simulated browser capture.
+
+These checks do not establish live WebRTC interoperability, real-device
+support or deployed acceptance. Those checks remain in 7.2 and 8.10.
 
 ## Workflow follow-up
 

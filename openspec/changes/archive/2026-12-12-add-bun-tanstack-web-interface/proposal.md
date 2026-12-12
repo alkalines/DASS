@@ -55,10 +55,12 @@ interface (watch anywhere, share where the browser supports screen capture).
   DASS sign-in form and shows the vertical shadcn/ui sidebar only after
   authentication. Administration links require the Rust-verified administrator
   role. The web server creates no sessions and stores no credentials.
-- **Normal-browser user interface**: a new user-facing section (DASS-account
-  sign-in, room/stream directory, watch view, share view) lets a signed-in
-  DASS user **watch** a publisher's stream from any modern browser and
-  **share** their screen from browsers that expose
+- **One responsive stream room**: the directory, approved watches and local
+  preview share a single stage. Users can watch several publishers while
+  sharing, control each player independently and keep the call running
+  across DASS pages. The sidebar, room and admin pages use one flat dark
+  layout. Each watch requires a compatible browser. Users can **share**
+  their screen with optional picker-selected audio from browsers that expose
   `navigator.mediaDevices.getDisplayMedia` in a secure context. It speaks
   the existing authenticated signaling protocol over `wss://…/v1/ws`
   (`AccountLogin`, `Join`, `Directory`, `RequestView`/`Subscribe`,

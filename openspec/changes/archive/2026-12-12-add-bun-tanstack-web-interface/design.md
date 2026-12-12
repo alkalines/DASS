@@ -81,9 +81,11 @@ contract. Facts from the current tree this design builds on:
 Create `apps/web/` as a standalone Bun package (`package.json`,
 committed `bun.lock`, `vite.config.ts` with `tanstackStart()`,
 `nitro({ preset: "bun" })`, React plugin; React/react-dom >= 19 for the Bun
-preset). Routes split into the user section (`/`, sign-in, room directory,
-`/watch/$publisherId`, `/share`) and the admin section (`/admin/*`, mirroring
-the current paths). Components come from shadcn/ui (Radix-based, copied
+preset). The signed-in shell owns the stream room at `/?room=…` and
+  keeps it mounted alongside the `/admin/*` outlet. Internal links retain
+  the room; the URL identifies a directory, never a media authorization.
+  The sidebar has one Stream room destination and role-gated admin links.
+  Components come from shadcn/ui (Radix-based, copied
 source, committed under the app) using the project's camelCase/PascalCase
 TypeScript naming rules in `AGENTS.md`. The app is built and typechecked
 with Bun locally (client tooling may run on the host); it is not built by
@@ -201,7 +203,7 @@ server-generated IDs treated as opaque) and the plugin's semantics
 (`plugins/dass/watching.ts`/`publishing.ts`): join → directory → (watch:
 `RequestView` with viewer key → decision with single-use `approval_id` and
 publisher key/account to pin → `Subscribe` → `Offer`/`Ice` →
-`KeyRelay` handling) or (share: `Publish` with publisher key after
+`KeyRelay` handling) and independently (share: `Publish` with publisher key after
 `getDisplayMedia`, viewer approval display, viewer-presence). The E2EE
 media transform in the browser must be a self-contained worker exactly as
 the project already requires for `clients/spike/e2ee.ts` (worker scope
@@ -214,6 +216,19 @@ ephemeral per-session) is a tasks-stage decision validated against
 spec-required to be memory-only. Capture lifecycle follows the plugin's
 rules: visible capture state, stop tracks on stop/source-end/sign-out/
 pagehide, safe repeated teardown, never `getUserMedia` microphone.
+
+The room combines available publishers, watch tiles and a muted local
+preview. Each publisher ID owns one watch with its own approval, peer,
+failure and playback controls. Concurrent starts share one device identity
+initialization. A player tries audible playback, retries muted if blocked
+and exposes Play if necessary. Its mute control follows the media element.
+The capture picker alone selects display audio. A returned audio track is
+published with the video; no audio track means a video-only share.
+
+On admin routes, the same players shrink into a compact call bar. Users
+can return, stop sharing or leave without administrative APIs supplying
+media. Closing one tile or ending capture releases only that session.
+Leaving tears down all watches, pending requests and the local share.
 
 ### 6. Cutover: parity checklist, then delete the embedded panel
 

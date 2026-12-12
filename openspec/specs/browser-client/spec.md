@@ -1,4 +1,4 @@
-# Spec Delta
+# browser-client Specification
 
 ## Purpose
 
@@ -9,7 +9,7 @@ publisher approval and E2EE identity pinning, and share their screen only
 where the browser genuinely supports capture — failing closed everywhere
 the guarantees of the plugin client cannot be met.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Browser sign-in uses separate DASS credentials over WSS
 
@@ -47,7 +47,7 @@ surface backend authentication failures without exposing credentials.
 
 ### Requirement: Rooms and live publishers are discovered from the protocol
 
-After sign-in and joining a room, the browser client SHALL list live
+After sign-in and selecting a room, the browser client SHALL list live
 publishers from the backend's directory response (publisher ID and display
 name only) and SHALL offer watching only for publishers the directory
 reports as live. It SHALL NOT invent streams, reuse another client's
@@ -88,6 +88,34 @@ account) from the approval exactly as the plugin does.
 - **WHEN** an approval presents a publisher key different from the previously pinned key for that publisher account
 - **THEN** the client treats it as a changed identity and does not silently accept the stream as first contact
 
+### Requirement: Concurrent watches and publishing are independent
+
+The browser client SHALL support watching multiple live publishers while
+sharing in the same room. Each watch SHALL require its own approval and
+identity check, retain independent playback controls and use the same
+local device identity. Joining a room alone SHALL NOT start capture.
+
+#### Scenario: A second publisher denies a watch
+
+- **WHEN** a viewer already watching one publisher requests another and is denied
+- **THEN** the denial appears on the second tile without interrupting the first watch or the local share
+
+#### Scenario: Playback starts with sound
+
+- **WHEN** a stream begins playing audibly
+- **THEN** its control offers Mute immediately and the first press silences only that tile
+
+#### Scenario: Autoplay is restricted
+
+- **WHEN** the browser refuses audible playback
+- **THEN** the player retries muted, offers Unmute and provides Play if muted playback also fails
+
+#### Scenario: The user closes a watch or leaves
+
+- **WHEN** the user closes a single tile
+- **THEN** only that watch or pending request stops
+- **AND** leaving the room stops all remaining watches, requests and local capture
+
 ### Requirement: E2EE is required and never downgraded in the browser
 
 Browser watching and sharing SHALL require the same E2EE guarantees as the
@@ -109,13 +137,22 @@ media, and SHALL NOT send media keys to the web server or backend.
 
 ### Requirement: Sharing is explicit, consented, and safe to stop
 
-Where the browser exposes `getDisplayMedia` in a secure context, the
-browser client SHALL share only after an explicit user action and the
-browser's own source picker, publish with its E2EE publisher identity, and
-include system/tab audio only when the browser offers it and the user
-selected it. It SHALL NEVER request the microphone implicitly, and SHALL
-stop all tracks and leave the room on user stop, source end, sign-out, or
-page unload.
+The client SHALL publish with its E2EE identity only after an explicit
+`getDisplayMedia` picker action in a secure context. It SHALL include
+only picker-selected display audio and never request the microphone.
+Stopping capture or ending the source SHALL release all capture tracks
+and the publisher session without ending other watches. Sign-out and
+page unload SHALL end all media sessions.
+
+#### Scenario: The picker returns video without audio
+
+- **WHEN** the source offers no display audio or the user declines it
+- **THEN** the client publishes video only, labels it accordingly and does not require a second audio selection
+
+#### Scenario: The picker returns display audio
+
+- **WHEN** the user selects display audio and the picker returns an audio track
+- **THEN** the client includes that track automatically, indicates audio is on and keeps the local preview muted
 
 #### Scenario: Desktop browser shares its screen
 
