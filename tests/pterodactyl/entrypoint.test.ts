@@ -1,20 +1,14 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const entrypoint = resolve(import.meta.dir, "../../docker/pterodactyl/entrypoint.sh");
 
-function withEntrypoint(
-    environment: Record<string, string>,
-    check: (result: ReturnType<typeof spawnSync>, directory: string) => void,
-) {
-    const directory = mkdtempSync(join(tmpdir(), "dass-entrypoint-"));
-    try {
-        // Redirect only the Wings mount for local shell checks. The actual image
-        // and arbitrary runtime UID still need Docker/Wings acceptance tests.
-        const result = spawnSync("/bin/bash", ["-c", `
+// Redirect only the Wings mount for local shell checks. The actual image
+// and arbitrary runtime UID still need Docker/Wings acceptance tests.
+const entrypointWrapper = `
             cd() {
                 if [[ "$1" == /home/container ]]; then
                     builtin cd "$TEST_CONTAINER_HOME"
@@ -23,19 +17,35 @@ function withEntrypoint(
                 fi
             }
             source "$1"
-        `, "entrypoint-test", entrypoint], {
+        `;
+
+function withEntrypoint(
+    environment: Record<string, string> | ((directory: string) => Record<string, string>),
+    check: (result: ReturnType<typeof spawnSync>, directory: string) => void,
+) {
+    const directory = mkdtempSync(join(tmpdir(), "dass-entrypoint-"));
+    try {
+        const resolvedEnvironment = typeof environment === "function" ? environment(directory) : environment;
+        const result = spawnSync("/bin/bash", ["-c", entrypointWrapper, "entrypoint-test", entrypoint], {
             encoding: "utf8",
             env: {
                 PATH: process.env.PATH,
                 TEST_CONTAINER_HOME: directory,
                 DASS_DATABASE_FILE: join(directory, "data/dass.sqlite3"),
-                ...environment,
+                ...resolvedEnvironment,
             },
         });
         check(result, directory);
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
+}
+
+function writeStub(directory: string, name: string, script: string): string {
+    const path = join(directory, name);
+    writeFileSync(path, script);
+    chmodSync(path, 0o755);
+    return path;
 }
 
 test("prepares private data directory, mount working directory and allocation", () => {
@@ -97,4 +107,91 @@ test("replaces the entrypoint process rather than leaving a signal-blocking wrap
         expect(result.status).toBe(0);
         expect(result.stdout).toBe(`Starting DASS.\n${result.pid}`);
     });
+});
+
+test("default server startup runs backend and web UI with derived loopback wiring", () => {
+    withEntrypoint(directory => ({
+        SERVER_PORT: "8443",
+        DASS_RTC_ADVERTISED_IP: "203.0.113.10",
+        DASS_TLS_CERT_FILE: "/home/container/tls/fullchain.pem",
+        DASS_BACKEND_BINARY: writeStub(directory, "dass-backend-stub",
+            "#!/bin/bash\nprintf '%s\\n' \"$DASS_LISTEN_ADDR\" \"$DASS_WEB_UPSTREAM_ADDR\" \"$DASS_WEB_ORIGINS\" > backend-env.txt\nsleep 0.2\nexit 7\n"),
+        DASS_WEB_BINARY: writeStub(directory, "dass-web-stub",
+            "#!/bin/bash\nprintf '%s\\n' \"$HOST\" \"$PORT\" \"$DASS_BACKEND_URL\" \"$DASS_WEB_URL\" \"$DASS_BACKEND_TLS_CA_FILE\" \"$DASS_BACKEND_TLS_SERVER_NAME\" > web-env.txt\nexec sleep 5\n"),
+        STARTUP: "/usr/local/bin/dass-backend",
+    }), (result, directory) => {
+        expect(result.status).toBe(7);
+        expect(result.stdout).toBe("Starting DASS.\n");
+        expect(readFileSync(join(directory, "backend-env.txt"), "utf8")).toBe(
+            "0.0.0.0:8443\n127.0.0.1:3000\nhttps://203.0.113.10:8443,http://127.0.0.1:8443,http://localhost:8443\n",
+        );
+        expect(readFileSync(join(directory, "web-env.txt"), "utf8")).toBe(
+            "127.0.0.1\n3000\nhttps://127.0.0.1:8443\nhttps://203.0.113.10:8443\n/home/container/tls/fullchain.pem\n203.0.113.10\n",
+        );
+    });
+});
+
+test("default server startup honors explicit web wiring overrides", () => {
+    withEntrypoint(directory => ({
+        SERVER_PORT: "8443",
+        DASS_ADVERTISED_IP: "198.51.100.9",
+        DASS_RTC_ADVERTISED_IP: "203.0.113.10",
+        DASS_WEB_ORIGINS: "https://ui.example:8443",
+        DASS_BACKEND_URL: "https://backend.internal:9443",
+        DASS_WEB_URL: "https://ui.example:8443",
+        DASS_BACKEND_TLS_CA_FILE: "/home/container/tls/ca.pem",
+        DASS_BACKEND_TLS_SERVER_NAME: "backend.internal",
+        DASS_TLS_CERT_FILE: "/home/container/tls/fullchain.pem",
+        DASS_BACKEND_BINARY: writeStub(directory, "dass-backend-stub",
+            "#!/bin/bash\nprintf '%s\\n' \"$DASS_LISTEN_ADDR\" \"$DASS_WEB_UPSTREAM_ADDR\" \"$DASS_WEB_ORIGINS\" > backend-env.txt\nsleep 0.2\nexit 0\n"),
+        DASS_WEB_BINARY: writeStub(directory, "dass-web-stub",
+            "#!/bin/bash\nprintf '%s\\n' \"$HOST\" \"$PORT\" \"$DASS_BACKEND_URL\" \"$DASS_WEB_URL\" \"$DASS_BACKEND_TLS_CA_FILE\" \"$DASS_BACKEND_TLS_SERVER_NAME\" > web-env.txt\nexec sleep 5\n"),
+        STARTUP: "/usr/local/bin/dass-backend",
+    }), (result, directory) => {
+        expect(result.status).toBe(0);
+        expect(readFileSync(join(directory, "backend-env.txt"), "utf8")).toBe(
+            "0.0.0.0:8443\n127.0.0.1:3000\nhttps://ui.example:8443\n",
+        );
+        expect(readFileSync(join(directory, "web-env.txt"), "utf8")).toBe(
+            "127.0.0.1\n3000\nhttps://backend.internal:9443\nhttps://ui.example:8443\n/home/container/tls/ca.pem\nbackend.internal\n",
+        );
+    });
+});
+
+test("forwards a stop signal to the backend and exits cleanly", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "dass-entrypoint-"));
+    const backendBinary = writeStub(directory, "dass-backend-stub",
+        "#!/bin/bash\ntrap 'printf \"%s\\n\" term > backend-signal.txt; exit 0' TERM\ntrap 'printf \"%s\\n\" int > backend-signal.txt; exit 0' INT\nprintf \"%s\\n\" ready > backend-ready.txt\nwhile true; do sleep 0.1; done\n");
+    const webBinary = writeStub(directory, "dass-web-stub",
+        "#!/bin/bash\nprintf \"%s\\n\" ready > web-ready.txt\nexec sleep 30\n");
+    const child = spawn("/bin/bash", ["-c", entrypointWrapper, "entrypoint-test", entrypoint], {
+        env: {
+            PATH: process.env.PATH,
+            TEST_CONTAINER_HOME: directory,
+            DASS_DATABASE_FILE: join(directory, "data/dass.sqlite3"),
+            SERVER_PORT: "8443",
+            DASS_RTC_ADVERTISED_IP: "203.0.113.10",
+            DASS_BACKEND_BINARY: backendBinary,
+            DASS_WEB_BINARY: webBinary,
+            STARTUP: "/usr/local/bin/dass-backend",
+        },
+    });
+    try {
+        const exited = new Promise<number | null>(resolveExit => {
+            child.once("exit", code => resolveExit(code));
+        });
+        const deadline = Date.now() + 5000;
+        while (!(existsSync(join(directory, "backend-ready.txt")) && existsSync(join(directory, "web-ready.txt")))) {
+            if (Date.now() > deadline) {
+                throw new Error("stub backend and web UI did not start");
+            }
+            await new Promise(resolveDelay => setTimeout(resolveDelay, 25));
+        }
+        child.kill("SIGINT");
+        expect(await exited).toBe(0);
+        expect(readFileSync(join(directory, "backend-signal.txt"), "utf8")).toBe("term\n");
+    } finally {
+        child.kill("SIGKILL");
+        rmSync(directory, { recursive: true, force: true });
+    }
 });

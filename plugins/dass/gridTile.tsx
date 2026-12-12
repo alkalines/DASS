@@ -218,6 +218,94 @@ function GridTile({ runtime, participant, channel, width, className, focused = f
 
 export const NativeGridTile = ErrorBoundary.wrap(GridTile, { message: "DASS stream tile failed." });
 
+/**
+ * DASS content for Discord's picture-in-picture popup: bare full-bleed video
+ * like the native PiP media-engine video (no grid tile frame/overlay pill),
+ * with the LIVE/quality indicator below the popup header. The popup chrome
+ * (channel-name header, participant name, stop/settings buttons) stays
+ * native-owned; only the video surface and its audio are DASS-owned here.
+ */
+function PipTile({ runtime, participant, channel, width }: CallTileProps & { runtime: GridRuntime; }) {
+    const tile = participant.dassShare;
+    const { publisher, watches } = useGridState(runtime, tile.kind === "local" ? runtime.currentCall() ?? "" : tile.share.roomId);
+    const watching = tile.kind === "remote" ? watchStatusFor(watches, tile.share) : undefined;
+    const [playbackMessage, setPlaybackMessage] = useState("");
+    const [quality, setQuality] = useState<StreamQuality>();
+    const [windowFocused, setWindowFocused] = useState(true);
+    const video = useRef<HTMLVideoElement>(null);
+    const local = tile.kind === "local";
+    const previewPaused = local && shouldPauseLocalPreview(callPresentation.getPreview(), windowFocused);
+    const receiving = tile.kind === "remote" && watching?.watchingShare?.roomId === tile.share.roomId
+        && watching.watchingShare.shareId === tile.share.shareId;
+    const retained = watching?.closedShare ?? watching?.failedShare;
+    const closed = tile.kind === "remote" && retained?.roomId === tile.share.roomId && retained.shareId === tile.share.shareId;
+    const ended = tile.kind === "remote" && tile.ended;
+    const failed = closed && !!watching && ["disconnected", "failed"].includes(watching.phase) && !ended;
+    const stream = local ? runtime.publisher.getPreviewStream() : receiving ? watching?.stream : undefined;
+    const stopWatching = () => { if (tile.kind === "remote") runtime.stopWatching(tile.share); };
+    useEffect(() => {
+        if (!local) return;
+        const ownerDocument = video.current?.ownerDocument;
+        const ownerWindow = ownerDocument?.defaultView;
+        if (!ownerDocument || !ownerWindow) return;
+        const updateFocus = () => setWindowFocused(ownerDocument.hasFocus() && ownerDocument.visibilityState !== "hidden");
+        updateFocus();
+        ownerWindow.addEventListener("focus", updateFocus);
+        ownerWindow.addEventListener("blur", updateFocus);
+        ownerDocument.addEventListener("visibilitychange", updateFocus);
+        return () => {
+            ownerWindow.removeEventListener("focus", updateFocus);
+            ownerWindow.removeEventListener("blur", updateFocus);
+            ownerDocument.removeEventListener("visibilitychange", updateFocus);
+        };
+    }, [local, !!stream]);
+    useEffect(() => {
+        const element = video.current;
+        if (!element) return;
+        setPlaybackMessage("");
+        return attachTilePlayback(element, previewPaused ? undefined : stream, true, () => setPlaybackMessage("Playback was blocked."));
+    }, [stream, previewPaused]);
+    useEffect(() => {
+        setQuality(streamTrackQuality(stream?.getVideoTracks()[0]?.getSettings()));
+    }, [stream]);
+    const title = participantTitle(participant, runtime.localDisplayName());
+    const live = !ended && !failed;
+    let content: ReactNode;
+    if (ended) content = <StreamEndedScreen onClose={event => { event.stopPropagation(); stopWatching(); }} />;
+    else if (failed) content = <StreamErrorScreen started={!!watching?.closedShare} message={watching?.message ?? ""}
+        action={watching?.publisherIdentityChanged && tile.kind === "remote" ? {
+            description: "This streamer's encryption identity changed since you last watched (new device, reinstall, or someone else using the account). Trust it only if you confirmed this with them.",
+            label: "Trust new identity and watch",
+            onClick: event => { event.stopPropagation(); runtime.trustPublisherAndWatch(tile.share); }
+        } : undefined}
+        onClose={event => { event.stopPropagation(); stopWatching(); }} />;
+    else if (stream) content = <div className="vc-dass-pip-video">
+        <video ref={video} muted playsInline hidden={previewPaused} aria-label={title}
+            onLoadedMetadata={event => {
+                const element = event.currentTarget;
+                setQuality(streamTrackQuality({ ...stream.getVideoTracks()[0]?.getSettings(), height: element.videoHeight }));
+            }} />
+        {previewPaused ? <div className={classes("vc-dass-grid-placeholder", "vc-dass-grid-preview-status")}><Paragraph role="status">
+            {callPresentation.getPreview().showPreview ? "Your preview is paused while Discord is unfocused." : "Your screen share preview is hidden."}
+        </Paragraph></div> : <div className="vc-dass-pip-indicators"><NativeLiveIndicator quality={quality} width={width} /></div>}
+    </div>;
+    else if (local) content = previewPaused ? <div className={classes("vc-dass-grid-placeholder", "vc-dass-grid-preview-status")}><Paragraph role="status">
+        {callPresentation.getPreview().showPreview ? "Your preview is paused while Discord is unfocused." : "Your screen share preview is hidden."}
+    </Paragraph></div> : <NativeStreamLoading message={publisher.message} />;
+    else content = <NativeStreamLoading message={watching?.message} />;
+    return <div className="vc-dass-pip-tile" data-channel-id={channel.id}>
+        {content}
+        {live && stream && playbackMessage && !previewPaused && <Button className="vc-dass-grid-play" size="small" onClick={event => {
+            event.stopPropagation();
+            const element = video.current;
+            if (element) void element.play().then(() => setPlaybackMessage(""), () => setPlaybackMessage("Playback was blocked."));
+        }}>Play</Button>}
+        {!local && stream && <PipStreamAudio stream={stream} />}
+    </div>;
+}
+
+export const NativePipTile = ErrorBoundary.wrap(PipTile, { message: "DASS PiP tile failed." });
+
 function AudioControl() {
     const [, update] = useState(0);
     useEffect(() => callPresentation.subscribe(() => update(version => version + 1)), []);

@@ -26,6 +26,18 @@ published. See the [release guide](releasing.md#changelog-and-release-notes).
 
 ### Pending / not released
 
+- **Pterodactyl web interface:** the Wings image now ships the compiled
+  `dass-web` binary beside the Rust backend, and its entrypoint runs both in
+  the default server mode (`/usr/local/bin/dass-backend` with no arguments),
+  deriving the loopback relay, backend/web URLs, TLS trust anchor and browser
+  origins from the Wings allocation as the standard image entrypoint does.
+  The UI, administrator pages and browser client are therefore served on the
+  primary TCP allocation with no extra port; custom startup commands
+  (including one-off provisioning) still run alone via `exec` without the web
+  UI. Entrypoint tests with stub binaries cover the wiring, overrides,
+  exit-status propagation and stop-signal forwarding; the Docker image build
+  and a real Wings deployment remain unvalidated, so this is not claimed as
+  verified Pterodactyl support. See [the Pterodactyl guide](pterodactyl.md).
 - **Web interface (`dass-web`):** a TanStack Start/Nitro app in `apps/web`,
   compiled to one Bun binary, now serves the administrator panel (replacing
   the Rust-embedded pages; `/admin/api/*` and its Basic auth are unchanged

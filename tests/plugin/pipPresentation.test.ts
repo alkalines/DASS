@@ -62,6 +62,9 @@ test("PiP opener counts DASS content alongside native streams", () => {
 // the viewProperties getter, the render content branch, connected wrapper.
 const pipSource = `class ec{constructor(e){this.props=e}
 get viewProperties(){let{participantOnScreen:e,currentUserId:t,channel:n}=this.props,i=(0,el.Ay)(e),r=null!=e&&e.type!==el.lp.ACTIVITY&&e.user.id===t;return{canPopout:i&&!r,canSettings:i&&r,canStopStream:i,canSeeViewers:i,canSeeParticipantName:(e?.type===el.lp.STREAM||e?.type===el.lp.USER)&&n.type!==es.rbe.DM,canDisconnect:!i,isSelf:r}}
+renderParticipantName(){let{channel:e,participantOnScreen:t}=this.props;if(t?.type===el.lp.STREAM||t?.type===el.lp.USER){return "native-name"}return null}
+handleStopStream=()=>{let{participantOnScreen:e}=this.props;invariant((0,el.Ay)(e));(0,D.A)(e.stream)};
+renderSettingsIcon=()=>{let{participantOnScreen:e,activeStreams:t}=this.props;invariant((0,el.Ay)(e));let n=t.find(t=>(0,y._z)(t)===e.id);return null==n?null:(0,i.jsx)(V.A,{stream:n})};
 renderContent(){let{participantOnScreen:n}=this.props,o=null,c=null;return n?.type!==el.lp.ACTIVITY&&(null!=o?c=o:(0,el.Ay)(n)?c=(0,i.jsx)(J.A,{streamKey:n.id},n.id):n?.type===el.lp.USER&&(c="camera"))?c:null}}
 function connected(e){let{channel:t}=e,a=e.nativeParticipant;return (0,i.jsx)(ec,{channel:t,streamId:l,participantOnScreen:a,isVideoAvailable:!0})}`;
 
@@ -71,23 +74,33 @@ function pipEnv() {
         es: { rbe: { DM: "dm" } },
         i: { jsx: (component: unknown, props: Record<string, unknown>) => ({ component, props }) },
         J: { A: "native-video" },
+        V: { A: "native-settings" },
+        D: { A: (stream: unknown) => nativeStops.push(stream) },
+        y: { _z: (stream: { id: string; }) => stream.id },
+        invariant: (condition: boolean) => { if (!condition) throw new Error("native invariant"); },
         l: "stream-id"
     };
 }
+const nativeStops: unknown[] = [];
 
 function patchedPip(adapter: Record<string, unknown>) {
     const env = pipEnv();
     const patched = applyPatch(pipSource, 1);
     return new Function("env", "$self", `const {${Object.keys(env).join(",")}}=env;${patched};return {ec, connected};`)(env, adapter) as {
-        ec: new (props: Record<string, unknown>) => { viewProperties: Record<string, unknown>; renderContent(): unknown; };
+        ec: new (props: Record<string, unknown>) => { viewProperties: Record<string, unknown>; renderContent(): unknown;
+            renderParticipantName(): unknown; handleStopStream(): void; renderSettingsIcon(): unknown; };
         connected: (props: Record<string, unknown>) => { props: Record<string, unknown>; };
     };
 }
 
+const dassStops: string[] = [];
 const dassAdapter = {
     isDassParticipant,
     pipParticipant: (native: unknown) => (native as { dass?: DassParticipant; } | undefined)?.dass ?? native,
-    renderPipTile: (participant: DassParticipant, channel: { id: string; }, width: number) => ({ pip: participant.id, channel: channel.id, width })
+    renderPipTile: (participant: DassParticipant, channel: { id: string; }, width: number) => ({ pip: participant.id, channel: channel.id, width }),
+    renderPipName: (participant: DassParticipant) => `dass-name:${participant.id}`,
+    handlePipStop: (participant: DassParticipant) => dassStops.push(participant.id),
+    renderPipSettings: (participant: DassParticipant) => `dass-settings:${participant.id}`
 };
 
 test("PiP content renders DASS participants without native-user assumptions or the disconnect button", () => {
@@ -98,8 +111,16 @@ test("PiP content renders DASS participants without native-user assumptions or t
         expect(tile.viewProperties.canDisconnect).toBe(false);
         expect(tile.viewProperties.isSelf).toBe(isSelf);
         expect(tile.viewProperties.canPopout).toBe(false);
+        // Your own DASS stream gets the dedicated native-popup buttons; a remote one does not.
+        expect(tile.viewProperties.canStopStream).toBe(isSelf);
+        expect(tile.viewProperties.canSettings).toBe(isSelf);
         expect(tile.renderContent()).toEqual({ pip: participant.id, channel: "call", width: undefined });
+        expect(tile.renderParticipantName()).toBe(`dass-name:${participant.id}`);
+        tile.handleStopStream();
+        expect(tile.renderSettingsIcon()).toBe(`dass-settings:${participant.id}`);
     }
+    expect(dassStops).toEqual([local.id, remote.id]);
+    expect(nativeStops).toEqual([]);
     // Native participants keep native behavior, including the disconnect button for non-streams.
     const nativeStream = new ec({ participantOnScreen: { type: "stream", user: { id: "other" } }, currentUserId: "me", channel });
     expect(nativeStream.viewProperties.canPopout).toBe(true);
@@ -108,6 +129,13 @@ test("PiP content renders DASS participants without native-user assumptions or t
     const nativeUser = new ec({ participantOnScreen: { type: "user", user: { id: "other" } }, currentUserId: "me", channel });
     expect(nativeUser.viewProperties.canDisconnect).toBe(true);
     expect(nativeUser.renderContent()).toBe("camera");
+    // Native stop/settings/name paths are untouched for native participants.
+    const ownStream = { type: "stream", id: "own", user: { id: "me" }, stream: "s" };
+    const own = new ec({ participantOnScreen: ownStream, currentUserId: "me", channel, activeStreams: [{ id: "own", stream: "s" }] });
+    expect(own.renderParticipantName()).toBe("native-name");
+    own.handleStopStream();
+    expect(nativeStops).toEqual(["s"]);
+    expect(own.renderSettingsIcon()).toEqual({ component: "native-settings", props: { stream: { id: "own", stream: "s" } } });
     // The connected wrapper substitutes the qualifying DASS participant for the native one.
     expect(connected({ channel, nativeParticipant: { dass: remote } }).props.participantOnScreen).toBe(remote);
     const nativeOnly = { type: "user" };

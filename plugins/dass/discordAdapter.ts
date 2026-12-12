@@ -312,13 +312,27 @@ const PIP_PATCHES = [{
         match: /get viewProperties\(\)\{let\{participantOnScreen:(\i),currentUserId:(\i),channel:(\i)\}=this\.props,(\i)=\(0,(\i)\.Ay\)\(\1\),(\i)=null!=\1&&\1\.type!==(\i)\.lp\.ACTIVITY&&\1\.user\.id===\2;return\{canPopout:\4&&!\6,canSettings:\4&&\6,canStopStream:\4,canSeeViewers:\4,canSeeParticipantName:(\([^)]*\))&&\3\.type!==(\i)\.rbe\.DM,canDisconnect:!\4,isSelf:\6\}/,
         replace: (_: string, participant: string, currentUser: string, channelVar: string, isStream: string, streamModule: string,
             selfVar: string, participantModule: string, participantName: string, dmModule: string) =>
-            `get viewProperties(){let{participantOnScreen:${participant},currentUserId:${currentUser},channel:${channelVar}}=this.props,${isStream}=(0,${streamModule}.Ay)(${participant}),${selfVar}=null!=${participant}?($self.isDassParticipant(${participant})?${participant}.dassShare.kind==="local":${participant}.type!==${participantModule}.lp.ACTIVITY&&${participant}.user.id===${currentUser}):!1;return{canPopout:${isStream}&&!${selfVar},canSettings:${isStream}&&${selfVar},canStopStream:${isStream},canSeeViewers:${isStream},canSeeParticipantName:${participantName}&&${channelVar}.type!==${dmModule}.rbe.DM,canDisconnect:!${isStream}&&!$self.isDassParticipant(${participant}),isSelf:${selfVar}}`
+            `get viewProperties(){let{participantOnScreen:${participant},currentUserId:${currentUser},channel:${channelVar}}=this.props,${isStream}=(0,${streamModule}.Ay)(${participant}),${selfVar}=null!=${participant}?($self.isDassParticipant(${participant})?${participant}.dassShare.kind==="local":${participant}.type!==${participantModule}.lp.ACTIVITY&&${participant}.user.id===${currentUser}):!1;return{canPopout:${isStream}&&!${selfVar},canSettings:(${isStream}||$self.isDassParticipant(${participant}))&&${selfVar},canStopStream:${isStream}||$self.isDassParticipant(${participant})&&${selfVar},canSeeViewers:${isStream},canSeeParticipantName:${participantName}&&${channelVar}.type!==${dmModule}.rbe.DM,canDisconnect:!${isStream}&&!$self.isDassParticipant(${participant}),isSelf:${selfVar}}`
     }, {
         match: /(\(0,\i\.Ay\)\((\i)\)\?c=)(\(0,\i\.jsx\)\(\i\.A,\{streamKey:)/,
         replace: "$self.isDassParticipant($2)?c=$self.renderPipTile($2,this.props.channel,this.props.width):$1$3"
     }, {
         match: /(\(0,\i\.jsx\)\(ec,\{channel:\i,streamId:\i,participantOnScreen:)(\i)(,isVideoAvailable:)/,
         replace: "$1$self.pipParticipant($2)$3"
+    }, {
+        // Native bottom-left name lookup needs a Discord user; DASS shows its own title there.
+        match: /(renderParticipantName\(\)\{let\{channel:\i,participantOnScreen:(\i)\}=this\.props;)/,
+        replace: "$1if($self.isDassParticipant($2))return $self.renderPipName($2);"
+    }, {
+        // Native stop goes through Discord's stream store; DASS stops its own publisher.
+        match: /(handleStopStream=\(\)=>\{let\{participantOnScreen:(\i)\}=this\.props;[\s\S]*?\(0,\i\.A\)\(\2\.stream\)\})/,
+        replace: (_: string, whole: string, participant: string) =>
+            whole.replace("this.props;", `this.props;if($self.isDassParticipant(${participant}))return $self.handlePipStop(${participant});`)
+    }, {
+        // Native settings popover needs a native stream object; DASS opens its own actions menu.
+        match: /(renderSettingsIcon=\(\)=>\{let\{participantOnScreen:(\i),activeStreams:\i\}=this\.props;[\s\S]*?\(0,\i\.jsx\)\(\i\.A,\{stream:)/,
+        replace: (_: string, whole: string, participant: string) =>
+            whole.replace("this.props;", `this.props;if($self.isDassParticipant(${participant}))return $self.renderPipSettings(${participant});`)
     }]
 }];
 

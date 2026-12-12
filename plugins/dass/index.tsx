@@ -11,7 +11,7 @@ import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Paragraph } from "@components/Paragraph";
 import definePlugin, { OptionType } from "@utils/types";
-import { FluxDispatcher, SelectedChannelStore, showToast, UserStore } from "@webpack/common";
+import { ContextMenuApi, FluxDispatcher, SelectedChannelStore, showToast, UserStore } from "@webpack/common";
 import type { ComponentType } from "react";
 
 import { forgetRememberedAccount, readRememberedAccount, writeRememberedAccount } from "./accountStorage";
@@ -25,7 +25,7 @@ import { logDiagnostic } from "../../clients/spike/diagnostics";
 import { DISCORD_GO_LIVE_PATCHES, DISCORD_PIP_PATCHES, DISCORD_PRESENTATION_PATCHES, DISCORD_SHARE_PATCHES, getDiscordBuildWarning, isLocalPublisherLive, type PublishIntent, routePublish, routeWatch, type WatchIntent } from "./discordAdapter";
 import { configureIdentityBackend, defaultIdentityStore } from "./e2eeIdentity";
 import { gridShares, gridTileKeyExtractor, isDassTileKey } from "./gridPresentation";
-import { CallAudioControl, callPresentation, type CallTileProps, type CallViewProps, type FocusedCallProps, type GridRuntime, type GridTileRenderer, NativeCallView, NativeGridTile, PipStreamAudio, type TileAction, useFocusedCallProps, useFocusedWatchingState, useGridTiles, useHasGridShares } from "./gridTile";
+import { CallAudioControl, callPresentation, type CallTileProps, type CallViewProps, type FocusedCallProps, type GridRuntime, type GridTileRenderer, NativeCallView, NativeGridTile, NativePipTile, type TileAction, useFocusedCallProps, useFocusedWatchingState, useGridTiles, useHasGridShares } from "./gridTile";
 import { captureCallTileOverlay } from "./nativeTile";
 import { hasAcceptedPublishCapture, PublishController } from "./publishing";
 import type { DassShare } from "./routing";
@@ -38,7 +38,7 @@ import { SpikePeer } from "../../clients/spike/peer";
 import { stopSpikeTest } from "./spikeTest";
 import { streamQualityLabel, streamTrackQuality } from "./streamPresentation";
 import { startStreamSounds } from "./streamSounds";
-import { StreamSidebarBody } from "./streamUi";
+import { StreamActionsMenu, StreamSidebarBody } from "./streamUi";
 import { startUpdateNotifications } from "./updateNotifications";
 import { openUpdatePanel, UpdatePanel } from "./updatePanel";
 import { startViewerApprovalPrompts } from "./viewerApproval";
@@ -401,15 +401,44 @@ export default definePlugin({
     pipParticipant(nativeParticipant: unknown) {
         return currentPipParticipant() ?? nativeParticipant;
     },
-    /** DASS-owned tile (plus audible playback) inside Discord's PiP popup chrome. */
+    /** DASS-owned bare-video tile inside Discord's PiP popup chrome. */
     renderPipTile(participant: Parameters<typeof participantTitle>[0], channel: { id: string; }, width: number) {
+        return <NativePipTile runtime={gridRuntime} participant={participant} channel={channel} width={width} />;
+    },
+    /** Bottom-left name in the popup: the DASS title, without a Discord user lookup. */
+    renderPipName(participant: Parameters<typeof participantTitle>[0]) {
+        return <span className="vc-dass-pip-name">{participantTitle(participant, gridRuntime.localDisplayName())}</span>;
+    },
+    /** The popup's Stop button stops DASS publishing (or DASS watching), never a native stream. */
+    handlePipStop(participant: Parameters<typeof participantTitle>[0]) {
+        if (participant.dassShare.kind === "local") gridRuntime.stopPublishing();
+        else gridRuntime.stopWatching(participant.dassShare.share);
+    },
+    /** The popup's Stream Settings button opens the DASS-owned stream actions menu. */
+    renderPipSettings(participant: Parameters<typeof participantTitle>[0]) {
         const share = participant.dassShare;
-        const stream = share.kind === "remote" ? watches.getSnapshot().find(status => status.phase === "watching" && !!status.stream
-            && status.watchingShare?.roomId === share.share.roomId && status.watchingShare.shareId === share.share.shareId)?.stream : undefined;
-        return <>
-            <NativeGridTile runtime={gridRuntime} participant={participant} channel={channel} width={width} />
-            {stream && <PipStreamAudio stream={stream} />}
-        </>;
+        let stop: () => void;
+        if (share.kind === "local") stop = gridRuntime.stopPublishing;
+        else {
+            const remoteShare = share.share;
+            stop = () => gridRuntime.stopWatching(remoteShare);
+        }
+        return <button type="button" className="vc-dass-pip-settings" aria-label="Stream Settings" title="Stream Settings"
+            onClick={event => {
+                event.stopPropagation();
+                ContextMenuApi.openContextMenu(event, () => <StreamActionsMenu local={participant.dassShare.kind === "local"}
+                    stop={stop}
+                    changeSource={participant.dassShare.kind === "local" ? gridRuntime.changeSource : undefined}
+                    previewOptions={participant.dassShare.kind === "local" ? { ...callPresentation.getPreview(),
+                        setShowPreview: showPreview => callPresentation.setPreview({ ...callPresentation.getPreview(), showPreview }),
+                        setPauseWhenUnfocused: pauseWhenUnfocused => callPresentation.setPreview({ ...callPresentation.getPreview(), pauseWhenUnfocused }) } : undefined} />);
+            }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <line x1="4" y1="6" x2="20" y2="6" /><circle cx="9" cy="6" r="2" fill="currentColor" stroke="none" />
+                <line x1="4" y1="12" x2="20" y2="12" /><circle cx="15" cy="12" r="2" fill="currentColor" stroke="none" />
+                <line x1="4" y1="18" x2="20" y2="18" /><circle cx="7" cy="18" r="2" fill="currentColor" stroke="none" />
+            </svg>
+        </button>;
     },
     useFocusedWatchingState(channelId: string) {
         return useFocusedWatchingState(gridRuntime, channelId);
