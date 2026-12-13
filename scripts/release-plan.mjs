@@ -26,10 +26,12 @@ export function compareVersions(left, right) {
 
 export function releasePlan({ event, branch, version, component, repository }) {
     if (event === "push") {
-        const match = /^release\/(backend\/)?(.+)$/.exec(branch);
-        if (!match) throw new Error("Expected release/VERSION or release/backend/VERSION.");
-        component = match[1] ? "backend" : "all";
-        version = match[2];
+        // Releases are backend-only: release/VERSION (and the legacy
+        // release/backend/VERSION spelling) publish backend-vVERSION.
+        const match = /^release\/(?:backend\/)?(.+)$/.exec(branch);
+        if (!match) throw new Error("Expected release/VERSION.");
+        component = "backend";
+        version = match[1];
     }
     parseVersion(version);
     if (!["all", "backend"].includes(component)) throw new Error("Unknown release component.");

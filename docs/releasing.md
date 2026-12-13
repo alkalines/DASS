@@ -42,7 +42,7 @@ Push a versioned branch after committing and testing the intended source:
 
 | Branch | Git tag | Contents |
 | --- | --- | --- |
-| `release/backend/1.0.0` | `backend-v1.0.0` | Backend images only |
+| `release/1.0.0` | `backend-v1.0.0` | Backend images only |
 
 Releases are backend-only: clients are installed or rebuilt with the
 [one-command installer](plugin.md#one-command-installation), so the workflow
@@ -55,7 +55,8 @@ Creating a branch locally does nothing; pushing it triggers the workflow.
 Subsequent pushes to an already released version fail rather than move its tag.
 Use a new version for the next release. Versions must increase numerically.
 Prerelease suffixes are not supported by this workflow, and two-part versions
-such as `1.0` are invalid — use `release/backend/1.0.0`, not `release/1.0`.
+such as `1.0` are invalid — use `release/1.0.0`, not `release/1.0`. (The legacy
+`release/backend/VERSION` spelling is still accepted and means the same.)
 
 Alternatively, run **Actions → Release → Run workflow**, select the intended
 source branch, and supply the backend `version`. A manual run also publishes a

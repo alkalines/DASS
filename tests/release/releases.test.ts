@@ -17,9 +17,9 @@ function backendUpdate(releases: unknown[], current = "0.1.0") {
 }
 
 describe("release plans", () => {
-    test("branch names select full or backend-only stable releases", () => {
+    test("branch names select backend-only stable releases", () => {
         const env = { event: "push", repository: "alkalines/DASS" };
-        expect(releasePlan({ ...env, branch: "release/0.1.0" })).toEqual({ version: "0.1.0", component: "all", tag: "v0.1.0", image: "ghcr.io/alkalines/dass" });
+        expect(releasePlan({ ...env, branch: "release/0.1.0" })).toEqual({ version: "0.1.0", component: "backend", tag: "backend-v0.1.0", image: "ghcr.io/alkalines/dass" });
         expect(releasePlan({ ...env, branch: "release/backend/0.2.0" }).tag).toBe("backend-v0.2.0");
         expect(releasePlan({ ...env, event: "workflow_dispatch", version: "1.0.0", component: "backend" }).component).toBe("backend");
     });
@@ -98,7 +98,7 @@ test("native release fetch omits credentials, refuses redirects and bounds respo
 test("workflow has no schedule, pins actions and keeps image publication behind client validation", () => {
     const workflow = Bun.YAML.parse(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8")) as any;
     expect(workflow.on.schedule).toBeUndefined();
-    expect(workflow.on.push.branches).toEqual(["release/backend/**"]);
+    expect(workflow.on.push.branches).toEqual(["release/**"]);
     expect(workflow.permissions).toEqual({ contents: "read" });
     // Backend-only releases: clients are built by the one-command installer, so
     // the workflow never builds a client bundle or signed update assets. It
