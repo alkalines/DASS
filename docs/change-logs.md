@@ -2,9 +2,9 @@
 
 Notable changes to Discord Alternative ScreenShare (DASS), newest first. For each release, add one `## [VERSION] - YYYY-MM-DD` entry and group user-visible changes under Added, Changed, and Fixed as appropriate. Link implementation commits by short ID and leave uncommitted changes unlinked. Record runtime validation separately. Keep planned work out of release entries; [GitHub Releases](https://github.com/alkalines/DASS/releases) records what was published. See the [release guide](releasing.md#changelog-and-release-notes).
 
-## [1.0]
+## [1.0.0] - 2026-12-12
 
-**DASS 1.0 is out!** The notes below cover the current 1.0 source, including the 1.0.1 changes and all later work on `main` through 2026-12-12 since the [v1.0.0 pre-release](https://github.com/alkalines/DASS/releases/tag/v1.0.0). Everything formerly held back as unreleased is part of 1.0 here. DASS remains experimental.
+**DASS 1.0.0 is out!** DASS remains experimental.
 
 ### Added
 

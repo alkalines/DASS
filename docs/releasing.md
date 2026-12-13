@@ -26,11 +26,11 @@ IDs for uncommitted work or describe planned features as shipped. Move pending
 items to a future entry before publishing if they are not part of that release.
 
 The workflow rejects missing, empty or duplicate version entries before builds.
-`scripts/release-notes.mjs` copies that entry into GitHub Release notes and adds
-the experimental warning, full DASS/upstream revisions, immutable backend image
-digests and (for full releases) the ZIP SHA-256 from `SHA256SUMS`. Backend-only
-notes explicitly warn that source-level client changes are not included as assets.
-The title also says experimental. No existing GitHub Release is rewritten.
+Each version needs exactly one `## [VERSION] - YYYY-MM-DD` heading; a
+`## [VERSION] - Pre-release - YYYY-MM-DD` heading for the old pre-release does
+not count as that entry. `scripts/release-notes.mjs` copies that entry into
+GitHub Release notes and adds the experimental warning, full DASS/upstream
+revisions and immutable backend image digests.
 
 Record user-reported acceptance separately from automated checks, including date,
 tested scope and available revisions. E2EE/public-hosting functional success does
@@ -42,34 +42,38 @@ Push a versioned branch after committing and testing the intended source:
 
 | Branch | Git tag | Contents |
 | --- | --- | --- |
-| `release/0.1.0` | `v0.1.0` | Custom Equicord ZIP and backend image |
-| `release/backend/0.1.1` | `backend-v0.1.1` | Backend image only |
+| `release/backend/1.0.0` | `backend-v1.0.0` | Backend images only |
+
+Releases are backend-only: clients are installed or rebuilt with the
+[one-command installer](plugin.md#one-command-installation), so the workflow
+builds no client ZIP and signs no client-update assets. Earlier full releases
+(including the retained `v1.0.0` pre-release) are not rewritten.
 
 These are **stable GitHub Releases**, not prereleases. Stable is a distribution
 channel, not a production-readiness claim. The project remains experimental.
 Creating a branch locally does nothing; pushing it triggers the workflow.
 Subsequent pushes to an already released version fail rather than move its tag.
-Use a new version for the next release, including backend-only releases. Versions
-must increase numerically across both release types. Prerelease suffixes are not
-supported by this workflow.
+Use a new version for the next release. Versions must increase numerically.
+Prerelease suffixes are not supported by this workflow, and two-part versions
+such as `1.0` are invalid — use `release/backend/1.0.0`, not `release/1.0`.
 
 Alternatively, run **Actions → Release → Run workflow**, select the intended
-source branch, and supply `version` and `component` (`all` or `backend`). A manual
-run also publishes a stable release and creates its tag. Keep write access to
-release branches and workflow dispatch restricted to trusted maintainers.
+source branch, and supply the backend `version`. A manual run also publishes a
+stable release and creates its tag. Keep write access to release branches and
+workflow dispatch restricted to trusted maintainers.
 
 The workflow:
 
 1. Validates the version and rejects existing tags or older/equal release versions.
-2. For full releases, runs Bun plugin/release/admin tests, the pinned custom
-   Equicord build, plugin lint and full host typecheck. Signs the client update
-   assets and prepares the managed install in the ZIP.
+2. Runs the full Bun test suites — plugin, installer, release, admin and
+   Pterodactyl tests — without building a client bundle. Client lint, host
+   typecheck and bundle builds happen in the one-command installer, not in CI.
 3. Builds the existing Dockerfile, including Docker-only Rust formatting,
    warnings-denied Clippy, locked workspace tests and locked release compilation.
 4. Pushes `ghcr.io/alkalines/dass:VERSION` and
    `ghcr.io/alkalines/dass:VERSION-pterodactyl` with OCI source/revision/version
    labels, BuildKit provenance and an SBOM. Initial image support is
-   **linux/amd64 only**. Both full and backend-only releases include both images.
+   **linux/amd64 only**.
 5. Creates the Git tag at the exact workflow commit and publishes release assets.
 6. Advances standard image aliases `stable` and `latest`, and the Wings image alias
    `pterodactyl`, after GitHub publication succeeds.
@@ -88,19 +92,13 @@ pulls are intended; public source alone does not guarantee public package access
 Protect release tags against modification/deletion, review workflow changes and
 third-party action updates, and retain the corresponding GPL source and notices.
 
-Full releases require the `DASS_RELEASE_SIGNING_KEY` Actions secret: an Ed25519
-private key in PEM format. Generate it once on a trusted machine
-(`openssl genpkey -algorithm ED25519`), store it securely, and use the same key
-for future full releases. The release ZIP carries the corresponding public key;
-existing managed installs keep their original trusted key. Changing keys
-requires distributing the new public key through a separately trusted install.
-Backend-only runs do not use the signing key.
+The workflow does not use the `DASS_RELEASE_SIGNING_KEY` secret: it signs
+nothing. That secret and `scripts/package-client-update.mjs` remain only for
+building signed client-update assets manually (see Update notifications);
+existing managed installs keep their original trusted key.
 
 Release assets include:
 
-- Full releases: `dass-equicord-VERSION.zip` and `SHA256SUMS`.
-- Full releases: `dass-client-VERSION.manifest.json` and
-  `dass-client-VERSION.json.gz` for signed in-client Stable updates.
 - Every release: `backend-image.json`, containing the image name, immutable digest,
   source commit, version and platform.
 - Every release: `pterodactyl-image.json`, containing the Pterodactyl image's name,
@@ -111,11 +109,13 @@ The `pterodactyl` alias tracks the same digest as the newest published
 `VERSION-pterodactyl` tag; use the versioned tag or digest for exact pins. See
 [Pterodactyl setup](pterodactyl.md).
 
-The ZIP includes the Equicord GPL license and a corresponding-source pointer to
-the exact release commit; initialize its pinned submodules to reproduce the build.
-The ZIP is the **complete custom Equicord `dist`**, containing desktop and Equibop
-targets. It is not a loose plugin or a patched Equibop executable. It does not
-include a Discord installer. `dist/managed` is preconfigured for in-client
+Earlier full releases attached a custom Equicord ZIP (`dass-equicord-VERSION.zip`
+plus `SHA256SUMS`) and, for signed in-client Stable updates,
+`dass-client-VERSION.manifest.json` / `dass-client-VERSION.json.gz`. Those
+assets stay attached to their existing releases; new backend-only releases add
+none. A ZIP from an earlier release is the **complete custom Equicord `dist`**,
+containing desktop and Equibop targets, with the Equicord GPL license and a
+corresponding-source pointer; `dist/managed` is preconfigured for in-client
 updates, including the release verification key. The separate ZIP checksum is
 for manual downloads; the updater verifies the signed manifest and bundle digest.
 
@@ -172,12 +172,15 @@ docker build --build-arg DASS_RELEASE_VERSION=0.1.0 --target runtime -t dass-bac
   hours, retrying failed checks after 15 minutes. Each new build gets one notice
   per loaded client. Equicord's upstream updater remains disabled.
   - **Stable** offers signed releases to managed installs with a trusted key.
-    Other installs can open the manual release page.
+    Other installs can open the manual release page. Backend-only releases
+    attach no signed client assets, so they never appear as a Stable client
+    update; managed installs stay on the last full release until signed assets
+    are built manually, while installer/Dev clients rebuild from source.
   - **Pre-release** is opt-in and considers both Stable and GitHub pre-releases
     tagged `v0.2.0` or `v0.2.0-rc.1`. It picks the newest
     eligible build and accepts a newer Stable release. Managed downloads
-    require the same signing key and assets as Stable. The stable release
-    workflow remains unchanged; preview client assets can be built with
+    require the same signing key and assets as Stable. The release workflow
+    publishes no client assets; preview client assets can be built with
     `DASS_RELEASE_VERSION=0.2.0-rc.1 bun scripts/build-plugin.mjs` and signed
     with `scripts/package-client-update.mjs`.
   - **Dev** tracks the branch embedded at build time: the official `main`

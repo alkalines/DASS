@@ -98,10 +98,20 @@ test("native release fetch omits credentials, refuses redirects and bounds respo
 test("workflow has no schedule, pins actions and keeps image publication behind client validation", () => {
     const workflow = Bun.YAML.parse(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8")) as any;
     expect(workflow.on.schedule).toBeUndefined();
-    expect(workflow.on.push.branches).toEqual(["release/**"]);
+    expect(workflow.on.push.branches).toEqual(["release/backend/**"]);
     expect(workflow.permissions).toEqual({ contents: "read" });
-    expect(workflow.jobs.publish.needs).toEqual(["plan", "plugin"]);
-    expect(workflow.jobs.publish.if).toContain("needs.plugin.result == 'success'");
+    // Backend-only releases: clients are built by the one-command installer, so
+    // the workflow never builds a client bundle or signed update assets. It
+    // still runs the full client-side test suites before publishing.
+    expect(workflow.jobs.plugin).toBeUndefined();
+    expect(workflow.jobs.publish.needs).toBe("plan");
+    expect(workflow.jobs.publish.if).toBeUndefined();
+    const planTestRun = workflow.jobs.plan.steps.find((step: any) => step.run?.includes("bun test"))?.run;
+    expect(planTestRun).toContain("./tests/plugin");
+    expect(planTestRun).toContain("./tests/installer");
+    for (const job of Object.values(workflow.jobs) as any[]) {
+        for (const step of job.steps) expect(step.run ?? "").not.toContain("build-plugin.mjs");
+    }
     for (const job of Object.values(workflow.jobs) as any[]) {
         for (const step of job.steps) if (step.uses) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
     }
