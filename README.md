@@ -1,104 +1,119 @@
 # DASS — Discord Alternative ScreenShare
 
-Our mission is to let you share your screen in Discord through a server you
-control, while keeping voice calls in Discord. Everyone sharing or watching
-needs the DASS client.
+Share your screen from Discord through a server **you** control, while voice stays in Discord. No Discord screenshare transport, no DASS helper daemon: the media path is the plugin inside your existing client plus one Rust backend in Docker.
 
-**DASS is still in beta.** See the [changelog](docs/change-logs.md) and
-[known limitations](docs/security-release.md).
+> **Disclaimer:** DASS is an independent project and is **not affiliated with, endorsed by, or sponsored by Discord Inc. in any way**. "Discord" is a trademark of Discord Inc. Use DASS at your own risk: it is experimental, not production-ready and not independently audited (see [known limitations](docs/security-release.md)), and everyone who publishes or watches needs a DASS-compatible client — stock Discord cannot receive DASS streams.
+
+## Quick start
+
+| You want to… | Go to |
+| --- | --- |
+| **Watch / share from Discord** | [Install the client](#install-the-client) |
+| **Run a server for others** | [Host a backend](#host-a-backend) |
+| **Build or hack on DASS** | [Development](#development) |
 
 ## Install the client
 
-Install Discord Desktop (Windows) or Equibop (Linux), then fully quit it,
-including the tray icon. No DASS checkout needed. Paste one command:
+You need Discord Desktop (Windows) or [Equibop](https://github.com/Equicord/Equibop) (Linux) first. Fully quit it — including the tray icon — then paste one command. No prior checkout needed:
 
-Linux (terminal):
+**Linux** (terminal):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.sh | sh
 ```
 
-Windows (PowerShell):
+**Windows** (PowerShell):
 
 ```powershell
 irm https://raw.githubusercontent.com/alkalines/DASS/main/scripts/install.ps1 | iex
 ```
 
-The command checks prerequisites first, clones DASS into
-`~/Documents/alkalines-DASS` (Windows: `%USERPROFILE%\Documents\alkalines-DASS`),
-updates that checkout to the latest `main`, builds the pinned Equicord
-bundle, and configures the matching client: Equibop on Linux, Discord
-Desktop on Windows. Re-running the same command updates the installed
-checkout itself and rebuilds; pass `--no-update` to build the existing
-checkout as-is instead. Use `--branch <name>` (for example `--branch dev`;
-in the downloaded PowerShell script, `-Branch dev`) to install a
-different branch instead of `main` — builds of branches known to origin
-embed that branch for in-client Dev updates. On Linux, options for the piped form go after
-`--` (for example `| sh -s -- --dry-run`); the Windows `irm | iex` form
-cannot take arguments, so download the script to pass options there.
+That checks prerequisites first, clones DASS into `~/Documents/alkalines-DASS` (Windows: `%USERPROFILE%\Documents\alkalines-DASS`), builds the pinned Equicord bundle, and configures your client (Equibop on Linux, Discord Desktop on Windows). Then:
 
-The build needs Git, Node.js ≥ 22 and Bun ≥ 1.3.0. Windows lists missing
-or outdated tools and asks before using WinGet. **No** (the default) stops
-without installing anything. Linux points to the [official downloads](docs/plugin.md#linux-build-tools).
+1. Restart your client fully.
+2. Enable **DASS** in Equicord → Plugins.
+3. Set your backend URL in the DASS plugin settings.
+4. Use Discord's normal **Share** button — DASS takes over from there.
 
-**Discord update removed Equicord?** Quit Discord and rerun the same
-command. It fetches the latest source, rebuilds and runs the injector
-again, even if DASS was already current. Select your Discord installation
-when prompted. This repair path complements DASS Updates.
+**Afterwards**
 
-Cautious alternative: download `scripts/install.sh` or
-`scripts/install.ps1`, inspect it, and run the local file, or run it from a
-local checkout. The [manual installation guide](docs/plugin.md#build-dass-for-equicord-and-equibop)
-and the [Downloads](https://github.com/alkalines/DASS/releases) remain the
-fallback.
+- **Discord update wiped Equicord?** Quit Discord and rerun the same command. It fetches, rebuilds and reinjects even if DASS looked current.
+- **Options:** `--branch <name>` (PowerShell: `-Branch <name>`) installs a branch other than `main`; `--no-update` builds the existing checkout as-is. Linux piped options go after `--` (`| sh -s -- --dry-run`); the Windows `irm | iex` form takes no arguments — download the script to pass options there.
+- **Prerequisites:** Git, Node.js ≥ 22, Bun ≥ 1.3.0. Windows asks before using WinGet for missing tools (default **No** stops, installing nothing); Linux links the [official downloads](docs/plugin.md#linux-build-tools).
+- **Cautious path:** download `scripts/install.sh` / `scripts/install.ps1`, read it, run the local file. The [manual installation guide](docs/plugin.md#build-dass-for-equicord-and-equibop) and [GitHub Downloads](https://github.com/alkalines/DASS/releases) remain the fallback.
 
-After installation, fully quit and restart your client, enable **DASS** in
-Equicord → Plugins, and set the backend URL in the plugin settings. A
-successful install does not by itself verify GUI loading, capture, or media
-compatibility; see the [plugin guide](docs/plugin.md) for what is verified.
+A successful install does **not** by itself verify GUI loading, capture or media compatibility — see [what is verified](docs/plugin.md#verified-builds-and-remaining-limitations).
 
 ## Host a backend
 
-DASS runs on Docker. Follow the [backend setup guide](docs/lan-accounts.md) to
-configure your server and create DASS accounts, then share the server URL with
-the people you want to stream with.
+One Docker container, one published port set. Rust is the sole auth/signaling/media authority; the `dass-web` UI runs inside the same container behind the same port (no separate web port).
 
-The backend container also runs the web interface (`dass-web`, built from
-`apps/web`) behind the same server port — Rust relays UI requests to it
-internally, so there is no separate web port. Start both with
-`docker compose up -d backend`, then open the server origin
-(`https://<DASS_ADVERTISED_IP>:8080`). It provides the
-administrator panel (`/admin/*`, sign-in stays in the Rust backend) and a
-browser user interface: sign in with a DASS account, watch approved streams,
-and share your screen where the browser supports capture. Browsers without
-screen capture (most phones) are intended to be watch-only with an explicit
-message. Browser↔plugin watch/share interoperability and browser E2EE media
-are **not yet runtime-verified**; support is capability-gated and fails
-closed. See [Backend](docs/backend.md#web-interface-dass-web) and
-[Control panel](docs/control-panel.md).
+```sh
+cp .env.example .env
+chmod 600 .env            # then edit: set DASS_BIND_IP and DASS_ADVERTISED_IP
+docker compose config --quiet
+docker compose up -d --build backend
+```
+
+Before starting, put your TLS `cert.pem` / `key.pem` in `.secrets/runtime/` (readable by UID/GID 10001, never world-readable) and open TCP `8080` plus UDP `50000–50001` on your firewall. `.env` needs only the two IPs in `.env.example`; everything else is pinned in `compose.yaml` or compiled in. Details: [LAN accounts](docs/lan-accounts.md) · [backend guide](docs/backend.md) · [Pterodactyl image](docs/pterodactyl.md) · [public transport](docs/public-transport.md).
+
+Then open `https://<DASS_ADVERTISED_IP>:8080`:
+
+- **First start** bootstraps `admin` / `admin` — change that password immediately, then create the DASS accounts people will sign in with.
+- `/admin/*` is the administrator panel (sessions, streams, logs).
+- The root page is the browser client: sign in with a DASS account, watch approved streams, and share where the browser supports it. Phones without screen capture are watch-only, and say so instead of faking it.
+
+> Browser↔plugin watch/share and browser media are **intended but not yet runtime-verified** (capability-gated, fail-closed). Don't promise them to your users yet.
 
 ## Features
 
-- **Feels like Discord screensharing.** Start from the familiar Share button,
-  pick a screen or window, and watch from the call grid with a LIVE badge and
-  stream controls.
-- **End-to-end encrypted streams.** The backend forwards encrypted video and
-  share audio. Publishers control who can watch.
-- **Optional share audio and live source switching.** Change screens or
-  windows without disconnecting viewers when the audio setting stays the same.
-- **Watch multiple streams at once.** Each has its own audio controls, and
-  DASS retries temporary connection drops.
-- **Browser client (intended, verification pending).** Watch and share from a
-  normal browser with a DASS account where WebRTC/screen capture are
-  available; unsupported browsers degrade honestly instead of faking capture.
+- **Feels like native Discord screensharing** — Share button, Go Live picker for source/quality/audio, call tiles with LIVE badge, Watch button, and a picture-in-picture popup.
+- **Your server, your rules** — publisher-approved watch requests (with optional auto-approval for known viewers), per-stream audio controls, change-source without dropping viewers, optional share audio (never the microphone by accident).
+- **Multi-stream** — multiple publishers/viewers on one backend; watch up to 16 streams at once, publish while watching, auto-reconnect after temporary drops. Sessions share just two UDP ports and are bounded.
+- **Encrypted on the wire** — client-side encrypted media forwarded by the backend, which never receives media keys. This is experimental, not an independently reviewed E2EE guarantee.
+- **In-client updates** — signed Stable/prerelease updates or Dev builds from managed installs, applied on restart with rollback.
+- **No extra client processes** — capture and encoding reuse Equibop / Discord's own WebRTC stack. No helper daemon, FFmpeg or proxy to install.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph clients ["Clients"]
+        plugin["Equicord plugin<br/>Discord Desktop / Equibop"]
+        browser["Browser client<br/>dass-web UI"]
+    end
+    backend["dass-backend (Rust, Docker)<br/>accounts · signaling · admission · media relay"]
+    viewers["Approved viewers"]
+    plugin -->|"WSS signaling + encrypted media"| backend
+    browser -->|"WSS signaling + encrypted media"| backend
+    backend -->|"forwards encrypted media"| viewers
+```
+
+Voice calls stay in Discord. `dass-web` never holds accounts or touches media.
+
+## Documentation
+
+| Topic | Read |
+| --- | --- |
+| Install / build the client | [Plugin guide](docs/plugin.md) |
+| Run & configure the backend | [Backend](docs/backend.md) · [LAN accounts](docs/lan-accounts.md) |
+| Browser web interface | [Backend: dass-web](docs/backend.md#web-interface-dass-web) · [acceptance notes](docs/browser-acceptance.md) |
+| Admin panel & logs | [Control panel](docs/control-panel.md) · [Diagnostics](docs/diagnostics.md) |
+| Release & update process | [Releasing](docs/releasing.md) |
+| What's new | [Changelog](docs/change-logs.md) |
+| Security & limitations | [Security policy](SECURITY.md) · [release gates](docs/security-release.md) |
 
 ## Development
 
-DASS is a TypeScript Equicord plugin, a Rust backend, and a Bun-compiled web
-UI (`apps/web` — presentation and admin proxy only; Rust remains the sole
-auth/signaling/media authority). Use Bun for TypeScript work and Docker for
-Rust backend builds and tests.
+DASS is a TypeScript Equicord plugin (`plugins/dass`), a Rust backend (`crates/backend`, protocol in `crates/protocol`) and a Bun-compiled TypeScript web UI (`apps/web` — presentation/proxy only). Rust builds and tests run **only in Docker**; TypeScript tooling uses Bun on the host.
 
-[Client development](docs/plugin.md#build-dass-for-equicord-and-equibop) ·
-[Backend development](docs/backend.md) · [Contributor guide](AGENTS.md) ·
-[Report a bug](https://github.com/alkalines/DASS/issues)
+```sh
+docker compose build backend     # fmt + Clippy + locked tests + release image
+bun run <script>                 # client tooling — see docs/plugin.md
+```
+
+Clone with submodules (`git clone --recurse-submodules …`): `vendor/Equicord` and `vendor/Equibop` are pinned upstream checkouts, not DASS-owned source. New contributors: read [AGENTS.md](AGENTS.md) first — it is the binding project guide (architecture boundaries, Docker/Bun rules, security rules).
+
+## Reporting bugs
+
+Please use [GitHub Issues](https://github.com/alkalines/DASS/issues) — without passwords, keys, tokens, full SDP or captured frames. For vulnerabilities, follow [SECURITY.md](SECURITY.md) (private reporting first, no exploit details in public issues).
