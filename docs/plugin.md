@@ -283,10 +283,12 @@ the LIVE/resolution indicators the popup does not show) with its audio, while
 the native popup chrome supplies the channel-name header, the streamer name
 at bottom-left, a working Stop Streaming button for your own stream and Stop
 Watching for a remote one in the same spot, and — for your own stream — a
-Stream Settings cog button opening the DASS actions menu. Precedence
-matches the native popup: your own stream while it is streaming, otherwise
-the remote stream you last watched/focused (the native PiP switch menu still
-lists native participants only).
+Stream Settings cog button opening the DASS actions menu. The popup keeps
+the last remote stream you focused, even after you return to the grid or
+start sharing. If that stream is unavailable or you never focused one, it
+uses the most recently started watch receiving media. Your own preview
+appears only when no remote watch qualifies. The native PiP switch menu
+still lists native participants only.
 The patch anchors were verified against the live client factories on
 2026-12-12; real PiP playback and return-to-call behavior still need runtime
 acceptance with the rebuilt plugin. Tile overlays use DASS-owned

@@ -85,9 +85,7 @@ function stopWatchingShare(share: DassShare) {
     watchRequests.delete(shareKey(share));
     watches.stopWatching(share);
     if (!watches.getSnapshot().length) callPresentation.reset();
-    else if (callPresentation.getSelected(share.roomId, currentParticipants(share.roomId))?.id === `dass-remote:${share.roomId}:${share.shareId}`) {
-        callPresentation.clearSelection();
-    }
+    else callPresentation.forgetWatch(`dass-remote:${share.roomId}:${share.shareId}`);
 }
 
 async function watchGridShare(share: DassShare) {
@@ -129,7 +127,7 @@ function currentPipParticipant() {
     const channelId = currentCall();
     if (!channelId) return undefined;
     const participants = currentParticipants(channelId);
-    return pipParticipantFor(callPresentation.getSelected(channelId, participants), participants, watches.getSnapshot());
+    return pipParticipantFor(callPresentation.getPipFocus(participants), participants, watches.getSnapshot());
 }
 
 const DassSidebarBody = ErrorBoundary.wrap(StreamSidebarBody, { message: "DASS stream card failed." });

@@ -33,30 +33,23 @@ export function sliderPlaybackVolume(sliderPercent: number) {
 
 /**
  * The DASS participant Discord's picture-in-picture popup should show, if any.
- * Precedence: your own stream while it is streaming, otherwise the remote
- * stream you last watched/focused that is actually being received. A merely
- * listed or still-loading remote share never auto-opens the popup.
+ * Prefer the last focused remote, then the most recently started watch
+ * receiving media. Only show the local preview when neither qualifies.
  */
 export function pipParticipantFor(selected: DassParticipant | undefined, participants: readonly DassParticipant[],
     watches: readonly WatchStatus[]): DassParticipant | undefined {
-    const receiving = (candidate: DassParticipant) => {
-        if (candidate.dassShare.kind !== "remote") return false;
-        const { share } = candidate.dassShare;
-        return watches.some(status => status.phase === "watching" && !!status.stream
-            && status.watchingShare?.roomId === share.roomId && status.watchingShare.shareId === share.shareId);
-    };
-    const local = participants.find(participant => participant.dassShare.kind === "local");
-    if (local) return local;
-    if (selected && receiving(selected)) return selected;
-    // Last watched remote stream wins when nothing is focused.
+    let latest: DassParticipant | undefined;
     for (let index = watches.length - 1; index >= 0; index--) {
         const status = watches[index];
-        const candidate = status.phase === "watching" && !!status.stream && participants.find(participant => receiving(participant)
-            && participant.dassShare.kind === "remote" && participant.dassShare.share.roomId === status.watchingShare?.roomId
-            && participant.dassShare.share.shareId === status.watchingShare?.shareId);
-        if (candidate) return candidate;
+        const share = status.watchingShare;
+        if (status.phase !== "watching" || !status.stream || !share) continue;
+        const candidate = participants.find(({ dassShare }) => dassShare.kind === "remote" && !dassShare.ended
+            && dassShare.share.roomId === share.roomId && dassShare.share.shareId === share.shareId);
+        if (!candidate) continue;
+        if (candidate.id === selected?.id) return candidate;
+        latest ??= candidate;
     }
-    return undefined;
+    return latest ?? participants.find(participant => participant.dassShare.kind === "local");
 }
 
 export function isFocusedDassWatch(participant: unknown, watches: readonly WatchStatus[], channelId: string) {
@@ -69,6 +62,7 @@ export function isFocusedDassWatch(participant: unknown, watches: readonly Watch
 export class CallPresentation {
     private channelId: string | undefined;
     private selectedId: string | undefined;
+    private lastRemoteId: string | undefined;
     private readonly listeners = new Set<() => void>();
     private audio = { muted: false, sliderPercent: 100 };
     private preview: PreviewPreferences = { showPreview: true, pauseWhenUnfocused: true };
@@ -83,6 +77,15 @@ export class CallPresentation {
         return channelId === this.channelId ? participants.find(participant => participant.id === this.selectedId) : undefined;
     }
 
+    getPipFocus(participants: readonly DassParticipant[]) {
+        return participants.find(participant => participant.id === this.lastRemoteId);
+    }
+
+    forgetWatch(id: string) {
+        if (this.lastRemoteId === id) this.lastRemoteId = undefined;
+        if (this.selectedId === id) this.clearSelection();
+    }
+
     reconcile(channelId: string, participants: readonly DassParticipant[]) {
         if (channelId === this.channelId && this.selectedId && !participants.some(participant => participant.id === this.selectedId)) this.clearSelection();
     }
@@ -94,6 +97,7 @@ export class CallPresentation {
         }
         if (!participants.some(candidate => candidate.id === participant.id)) return true;
         this.selectedId = this.channelId === channelId && this.selectedId === participant.id ? undefined : participant.id;
+        if (this.selectedId && participant.dassShare.kind === "remote") this.lastRemoteId = this.selectedId;
         this.channelId = channelId;
         this.emit();
         return true;
@@ -143,6 +147,7 @@ export class CallPresentation {
     }
 
     reset() {
+        this.lastRemoteId = undefined;
         this.selectedId = this.channelId = undefined;
         this.audio = { muted: false, sliderPercent: 100 };
         this.preview = { showPreview: true, pauseWhenUnfocused: true };

@@ -6,7 +6,7 @@
 
 import { expect, test } from "bun:test";
 
-import { isDassParticipant, pipParticipantFor, projectParticipants, type DassParticipant } from "../../plugins/dass/callPresentation";
+import { CallPresentation, isDassParticipant, pipParticipantFor, projectParticipants, type DassParticipant } from "../../plugins/dass/callPresentation";
 import { DISCORD_PIP_PATCHES } from "../../plugins/dass/discordAdapter";
 import type { WatchStatus } from "../../plugins/dass/watching";
 
@@ -18,10 +18,10 @@ const other = projectParticipants([{ key: "dass-remote:call:other", kind: "remot
 const receiving = (share: typeof remoteShare): WatchStatus => ({ phase: "watching", message: "", shares: [], candidates: [], watchingShare: share, stream: {} as MediaStream });
 const loading = (share: typeof remoteShare): WatchStatus => ({ phase: "loading", message: "", shares: [], candidates: [], watchingShare: share });
 
-test("PiP shows your own stream while streaming, otherwise the last watched/focused received stream", () => {
-    // Publishing: your own preview is the popup content, even with a focused received remote share.
+test("PiP prefers received streams over the local preview", () => {
     expect(pipParticipantFor(undefined, [local], [])).toBe(local);
-    expect(pipParticipantFor(remote, [local, remote], [receiving(remoteShare)])).toBe(local);
+    expect(pipParticipantFor(remote, [local, remote], [receiving(remoteShare)])).toBe(remote);
+    expect(pipParticipantFor(undefined, [local, remote], [receiving(remoteShare)])).toBe(remote);
     expect(pipParticipantFor(remote, [local, remote], [loading(remoteShare)])).toBe(local);
     // Not publishing: the focused remote share that is actually received.
     expect(pipParticipantFor(remote, [remote, other], [receiving(remoteShare), receiving(otherShare)])).toBe(remote);
@@ -32,6 +32,25 @@ test("PiP shows your own stream while streaming, otherwise the last watched/focu
     expect(pipParticipantFor(remote, [remote], [loading(remoteShare)])).toBeUndefined();
     expect(pipParticipantFor(undefined, [remote], [])).toBeUndefined();
     expect(pipParticipantFor(undefined, [], [])).toBeUndefined();
+});
+
+test("PiP remembers remote focus across grid and local selection until stop or reset", () => {
+    const call = new CallPresentation();
+    const participants = [local, remote, other];
+    const watches = [receiving(remoteShare), receiving(otherShare)];
+    const popup = () => pipParticipantFor(call.getPipFocus(participants), participants, watches);
+    expect(popup()).toBe(other);
+    call.select("call", remote, participants);
+    call.select("call", remote, participants);
+    expect(call.getSelected("call", participants)).toBeUndefined();
+    expect(popup()).toBe(remote);
+    call.select("call", local, participants);
+    expect(popup()).toBe(remote);
+    call.forgetWatch(remote.id);
+    expect(popup()).toBe(other);
+    call.select("call", remote, participants);
+    call.reset();
+    expect(popup()).toBe(other);
 });
 
 function applyPatch(source: string, patchIndex: number) {
