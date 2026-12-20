@@ -2,6 +2,12 @@
 
 Notable changes to Discord Alternative ScreenShare (DASS), newest first. For each release, add one `## [VERSION] - YYYY-MM-DD` entry and group user-visible changes under Added, Changed, and Fixed as appropriate. Link implementation commits by short ID and leave uncommitted changes unlinked. Record runtime validation separately. Keep planned work out of release entries; [GitHub Releases](https://github.com/alkalines/DASS/releases) records what was published. See the [release guide](releasing.md#changelog-and-release-notes).
 
+## Pending
+
+### Changed
+
+- Updated Equibop to 3.3.7 and Equicord to 1.15.22.5 (`18f8f0ad9`) to include the patches moved from Equibop. Both DASS bundles built. The local Linux x64 host package lacks the optional venmic audio addon; see the [plugin guide](plugin.md#build-and-run-the-equibop-host-on-linux).
+
 ## [1.0.0] - 2026-12-12
 
 **DASS 1.0.0 is out!** DASS remains experimental.

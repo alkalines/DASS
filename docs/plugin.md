@@ -726,8 +726,8 @@ What the installer does, in order:
    `bun scripts/install.mjs` runs never pull unless `--update` is passed.
 3. **Build through the existing adapter.** The installer runs
    `bun scripts/build-plugin.mjs` (Equicord
-   `96c4bc842e6a35942754d246ed9f691896ceb21e` 1.15.22.1, Equibop
-   `033422bb7431ea75791f003016613e9fb32cb464` 3.3.6) and verifies
+   `18f8f0ad900858ed902f2d102496c814182eb627` 1.15.22.5, Equibop
+   `c8914bedfabacef562ff2cce85800bc59d9a4cea` 3.3.7) and verifies
    `build/Equicord/dist/desktop/patcher.js` and
    `build/Equicord/dist/equibop/main.js` exist. A failed build stops before
    any client configuration.
@@ -838,19 +838,13 @@ bun scripts/build-plugin.mjs
 ```
 
 The current build adapter targets Equicord
-`96c4bc842e6a35942754d246ed9f691896ceb21e` (1.15.22.1, upstream `dev` release tag
-`v1.15.22.1`), alongside the Equibop submodule
-`033422bb7431ea75791f003016613e9fb32cb464` (3.3.6, upstream `main`; re-checked on
-2026-12-12, upstream `main` had not advanced). The later Equicord dev tip
-`a35dd13a88fd0f55d50290e1583b6dce71055d17` is excluded because upstream TypingTweaks
-`b6d8b94ad` breaks upstream's own `testTsc` (TS1016). This update changed
-Equicord's catalogs, so the Bun lock in `tooling/equicord` was intentionally
-regenerated on 2026-12-12 (oxlint 1.97.0, @electron/asar 4.3.4, @ffmpeg/* 0.12.15/0.12.2,
-@types/node 26.6.12, puppeteer-core 25.19.0, fflate 0.8.4, ts-pattern 5.9.2);
-upstream also removed the web-only `zip-local` dependency (the web build now zips
-with `fflate`) and stopped quoting some catalog versions, which the manifest
-adapter now handles. With Bun 1.4.5 on 2026-12-12, lint, typecheck and both
-bundles passed with the regenerated lock. GUI loading and capture remain unverified.
+`18f8f0ad900858ed902f2d102496c814182eb627` (1.15.22.5, upstream `dev`) and Equibop
+`c8914bedfabacef562ff2cce85800bc59d9a4cea` (3.3.7, upstream `main`).
+Equibop 3.3.7 relies on Equicord for several patches, including screenshare
+quality controls. The Equicord pin includes `e7e6f886a`, which added these
+patches after the `v1.15.22.5` tag. On 2026-12-19 with Bun 1.5.0, lint,
+typecheck and both bundles passed with the existing frozen lock.
+GUI loading and capture remain unverified.
 Upstream now lints with oxlint, which skips the
 gitignored `src/userplugins` directory when walking paths, so the adapter passes
 each staged TypeScript file explicitly.
@@ -971,7 +965,7 @@ rebuild. Do not use Discord injection for Equibop.
 ## Build and run the Equibop host on Linux
 
 This sequence builds **the host only**. The checks and Linux x64 packaging passed
-for Equibop 3.3.6 with Bun 1.4.5; GUI launch is unverified. Build and select the
+for Equibop 3.3.7 with Bun 1.5.0; GUI launch is unverified. Build and select the
 custom bundle above to include DASS. Bun/client tooling runs locally, not in
 Docker. Prerequisites are Bun >=1.3.0, a desktop session, Electron's Linux runtime
 dependencies, and any native build prerequisites (including `libglib2.0-dev` when
@@ -991,8 +985,11 @@ Alternatively, after installing dependencies, `bun run start` builds and launche
 Equibop directly from this same working directory without packaging.
 Do not disable Electron's sandbox to work around launch failures.
 Equibop 3.3.3 removes the former arRPC postinstall and uses an in-tree RPC workspace.
-Missing venmic/libvesktop warnings do not verify audio
-or capture. No extra DASS client process is introduced.
+**Linux audio limitation:** Equibop 3.3.7 aliases `@vencord/venmic` to
+`@equicord/equimic` 7.2.5 (MPL-2.0). The locked package lacked the native
+prebuilds that Equibop copies, so the local Linux x64 package built without
+venmic support. Its dependency's source-build fallback invokes pnpm and was
+not run. No extra DASS client process is introduced.
 
 The host appends `equibop` to the selected directory and expects `equibop/main.js`.
 An existing installed Equibop can select the custom build without rebuilding the

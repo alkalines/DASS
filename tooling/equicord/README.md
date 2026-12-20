@@ -4,8 +4,8 @@ This directory owns the Bun dependency lock used by `scripts/build-plugin.mjs`,
 not an Equicord fork or a client runtime helper.
 
 - Upstream source: `https://github.com/Equicord/Equicord.git`
-- Revision: `96c4bc842e6a35942754d246ed9f691896ceb21e` (1.15.22.1, upstream `dev` release tag `v1.15.22.1`)
-- Tooling for this update: Bun 1.4.5, Linux x64.
+- Revision: `18f8f0ad900858ed902f2d102496c814182eb627` (1.15.22.5, upstream `dev` after tag `v1.15.22.5`)
+- Tooling for this update: Bun 1.5.0, Linux x64.
 - Upstream license: GPL-3.0-or-later; local Discord type package: LGPL-3.0-or-later.
 
 The pinned manifest uses a relative `link:` dependency that Bun cannot migrate.
@@ -21,8 +21,9 @@ existing Bun lock. The 2026-12-12 update to 1.15.22.1 changed catalog versions
 0.3.10, @types/node 26.6.12, fflate 0.8.4, puppeteer-core 25.19.0, ts-pattern
 5.9.2, eslint-plugin-simple-header 1.2.2), so the lock was intentionally
 regenerated on top of the previous lock and the frozen installs passed with it.
-The later dev tip `a35dd13a88fd0f55d50290e1583b6dce71055d17` is excluded: its
-TypingTweaks refactor breaks upstream's own `testTsc` (TS1016). Upstream also
+The 2026-12-19 update includes `e7e6f886a`, which supplies the patches moved
+out of Equibop 3.3.7. The dependency declarations and catalog were unchanged;
+the frozen install, lint, typecheck and both builds passed. Upstream previously
 added a pnpm `patchedDependencies` patch for fetch-blob; the Bun adapter does
 not apply pnpm patches, so fetch-blob stays unpatched exactly as in the previous
 pin.

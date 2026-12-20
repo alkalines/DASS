@@ -13,8 +13,8 @@ const git = (args, cwd = rootDirectory) => {
 };
 const sha256 = path => createHash("sha256").update(readFileSync(new URL(`../${path}`, import.meta.url))).digest("hex");
 const expectedPins = {
-    "vendor/Equicord": "96c4bc842e6a35942754d246ed9f691896ceb21e",
-    "vendor/Equibop": "033422bb7431ea75791f003016613e9fb32cb464"
+    "vendor/Equicord": "18f8f0ad900858ed902f2d102496c814182eb627",
+    "vendor/Equibop": "c8914bedfabacef562ff2cce85800bc59d9a4cea"
 };
 const inputs = ["Cargo.toml", "Cargo.lock", "Dockerfile", "compose.yaml", "tooling/equicord/bun.lock", "scripts/build-plugin.mjs"];
 const nodeVersion = spawnSync("node", ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
