@@ -968,8 +968,9 @@ This sequence builds **the host only**. The checks and Linux x64 packaging passe
 for Equibop 3.3.7 with Bun 1.5.0; GUI launch is unverified. Build and select the
 custom bundle above to include DASS. Bun/client tooling runs locally, not in
 Docker. Prerequisites are Bun >=1.3.0, a desktop session, Electron's Linux runtime
-dependencies, and any native build prerequisites (including `libglib2.0-dev` when
-building libvesktop from source). Do not install host packages automatically.
+dependencies, Node.js, CMake 3.21+, Ninja, a C++23 compiler, pkg-config and the
+PipeWire and PulseAudio development headers. Building libvesktop from source
+also requires `libglib2.0-dev`. CMake fetches native dependencies on first build.
 From the **DASS repository root**:
 
 ```sh
@@ -977,19 +978,20 @@ git submodule update --init --recursive
 cd vendor/Equibop
 bun install --frozen-lockfile
 bun run test
-bun run package:dir
+sh ../../scripts/package-equibop-linux.sh
 ./dist/linux-unpacked/equibop
 ```
 
-Alternatively, after installing dependencies, `bun run start` builds and launches
-Equibop directly from this same working directory without packaging.
+`bun run start` and `bun run package:dir` rebuild the host and can remove the
+locally compiled addon. Use the packaging script above for Linux audio.
 Do not disable Electron's sandbox to work around launch failures.
 Equibop 3.3.3 removes the former arRPC postinstall and uses an in-tree RPC workspace.
-**Linux audio limitation:** Equibop 3.3.7 aliases `@vencord/venmic` to
-`@equicord/equimic` 7.2.5 (MPL-2.0). The locked package lacked the native
-prebuilds that Equibop copies, so the local Linux x64 package built without
-venmic support. Its dependency's source-build fallback invokes pnpm and was
-not run. No extra DASS client process is introduced.
+Equibop 3.3.7 aliases `@vencord/venmic` to `@equicord/equimic` 7.2.5
+(MPL-2.0). The locked package lacks prebuilt binaries, so the upstream build
+warns about missing venmic. The script compiles Equimic from source, stages
+it after that warning and checks that Electron can load `PatchBay` from the
+finished archive. On Linux x64 the check detected PipeWire. Actual audio
+sharing and arm64 packaging remain unverified.
 
 The host appends `equibop` to the selected directory and expects `equibop/main.js`.
 An existing installed Equibop can select the custom build without rebuilding the

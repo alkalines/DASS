@@ -6,7 +6,11 @@ Notable changes to Discord Alternative ScreenShare (DASS), newest first. For eac
 
 ### Changed
 
-- Updated Equibop to 3.3.7 and Equicord to 1.15.22.5 (`18f8f0ad9`) to include the patches moved from Equibop. Both DASS bundles built. The local Linux x64 host package lacks the optional venmic audio addon; see the [plugin guide](plugin.md#build-and-run-the-equibop-host-on-linux).
+- Updated Equibop to 3.3.7 and Equicord to 1.15.22.5 (`18f8f0ad9`) to include the patches moved from Equibop. Both DASS bundles built.
+
+### Fixed
+
+- The [Linux host packaging script](plugin.md#build-and-run-the-equibop-host-on-linux) builds Equimic from source and checks that Electron can load the audio addon from the packaged app.
 
 ## [1.0.0] - 2026-12-12
 
